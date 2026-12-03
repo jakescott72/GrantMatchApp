@@ -90,12 +90,9 @@ function sanitizeGrantsUrl(url: string, id: string): string {
 let cachedGrants: CachedGrant[] | null = null;
 let cachedSbaStandards: SbaStandardsMap | null = null;
 let cacheLoadedAt: string | null = null;
+let lastGrantsMtimeMs = 0;
 
 function loadAssetsOnce(): void {
-  if (cachedGrants && cachedSbaStandards) {
-    return;
-  }
-
   const grantsPath = path.resolve(
     process.cwd(),
     'public/cached_grants.json'
@@ -104,6 +101,16 @@ function loadAssetsOnce(): void {
     process.cwd(),
     'public/assets/aistudio/sba_size_standards_1d23e747.json'
   );
+
+  try {
+    const stats = fs.statSync(grantsPath);
+    if (cachedGrants && cachedSbaStandards && stats.mtimeMs === lastGrantsMtimeMs) {
+      return;
+    }
+    lastGrantsMtimeMs = stats.mtimeMs;
+  } catch {
+    if (cachedGrants && cachedSbaStandards) return;
+  }
 
   const rawGrants = JSON.parse(
     fs.readFileSync(grantsPath, 'utf8')

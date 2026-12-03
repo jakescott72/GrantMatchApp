@@ -205,7 +205,7 @@ export function ShortlistSection({
         <div className="mt-6 space-y-4" aria-live="polite" aria-busy="true">
           <div className="rounded-lg border border-slate-200 bg-white p-5">
             <p className="text-sm font-medium text-slate-700">
-              Finding you grant opportunities...
+              Finding grant opportunities...
             </p>
             <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
               {[1, 2, 3, 4].map((n) => (
