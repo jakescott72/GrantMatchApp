@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { Type } from '@google/genai';
+import * as XLSX from 'xlsx';
 import {
   extractChecklistForGrantId,
   getCachedGrants,
@@ -502,6 +503,60 @@ async function startServer() {
     } catch (err) {
       const formatted = formatGeminiError(err);
       res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // 5. Export dataset as Excel (.xlsx)
+  app.get('/api/export-excel', (_req, res) => {
+    try {
+      const grants = getCachedGrants();
+      const sbaStandards = getSbaStandards();
+      const metadata = getCacheMetadata();
+
+      const wb = XLSX.utils.book_new();
+
+      const grantsData = grants.map((g) => ({
+        'Grant ID': g.id,
+        'Opportunity Number': g.opportunity_number,
+        'Title': g.displayTitle,
+        'Agency': g.displayAgency,
+        'Award Ceiling ($)': g.award_ceiling ?? 'N/A',
+        'Close Date': g.close_date || 'Rolling / Open',
+        'Grants.gov URL': g.url,
+        'Passages Count': g.passages.length,
+        'Scoring Priorities': g.checklist.scoring_priorities.join('; '),
+      }));
+      const wsGrants = XLSX.utils.json_to_sheet(grantsData);
+      XLSX.utils.book_append_sheet(wb, wsGrants, 'Grants.gov Notices');
+
+      const sbaData = Object.entries(sbaStandards).map(([code, std]) => ({
+        'NAICS Code': code,
+        'Description': std.description,
+        'Max Employees': std.max_employees ?? 'N/A',
+        'Max Revenue (USD)': std.max_revenue_usd ?? 'N/A',
+      }));
+      const wsSba = XLSX.utils.json_to_sheet(sbaData);
+      XLSX.utils.book_append_sheet(wb, wsSba, 'SBA Size Standards');
+
+      const metaData = [
+        { Metric: 'Cached Notices Count', Value: metadata.cachedNoticesCount },
+        { Metric: 'Total Passages Count', Value: metadata.totalPassagesCount },
+        { Metric: 'Average Passages Per Notice', Value: metadata.avgPassagesPerNotice },
+        { Metric: 'Notices With Disqualifiers', Value: metadata.noticesWithDisqualifiers },
+        { Metric: 'Notices With Owner Preferences', Value: metadata.noticesWithOwnerPreferences },
+        { Metric: 'Cache Loaded At', Value: metadata.cacheLoadedAt },
+      ];
+      const wsMeta = XLSX.utils.json_to_sheet(metaData);
+      XLSX.utils.book_append_sheet(wb, wsMeta, 'Cache Metadata');
+
+      const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+
+      res.setHeader('Content-Disposition', 'attachment; filename="GrantMatch_Dataset.xlsx"');
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.send(buf);
+    } catch (err) {
+      console.error('Error generating Excel export:', err);
+      res.status(500).json({ error: 'Failed to generate Excel dataset export.' });
     }
   });
 

@@ -1,4 +1,4 @@
-import { CheckCircle2, Database, Loader2, RefreshCw, Search, X } from 'lucide-react';
+import { CheckCircle2, Database, Download, Loader2, RefreshCw, Search, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { CachedGrant } from '../types/business';
 
@@ -193,8 +193,8 @@ export function ScorecardModal({
           </button>
         </div>
 
-        {/* Interactive Tab Switcher */}
-        <div className="border-b border-slate-200 bg-slate-50 px-6 py-2.5">
+        {/* Interactive Tab Switcher & Dataset Download */}
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-slate-50 px-6 py-2.5">
           <div
             role="tablist"
             aria-label="Scorecard and cache tabs"
@@ -230,6 +230,15 @@ export function ScorecardModal({
               </span>
             </button>
           </div>
+
+          <a
+            href="/api/export-excel"
+            download="GrantMatch_Dataset.xlsx"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap shadow-xs cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Download Dataset (.xlsx)</span>
+          </a>
         </div>
 
         {/* Modal Body */}

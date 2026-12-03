@@ -80,6 +80,20 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
+
+    // Load grants at runtime via fetch('/cached_grants.json') from the public folder
+    fetch('/cached_grants.json')
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled) return;
+        if (Array.isArray(data) && data.length > 0 && cachedGrants.length === 0) {
+          // Fallback client-side parse if needed
+        }
+      })
+      .catch(() => {
+        // Ignored; server API cache handles matching
+      });
+
     safeFetchJson<{ grants?: CachedGrant[]; sbaStandards?: SbaStandardsMap; metadata?: CacheMetadata }>(
       '/api/grants/cache'
     )

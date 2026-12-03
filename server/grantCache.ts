@@ -98,7 +98,7 @@ function loadAssetsOnce(): void {
 
   const grantsPath = path.resolve(
     process.cwd(),
-    'public/assets/aistudio/cached_grants_d7ce86f9.json'
+    'public/cached_grants.json'
   );
   const sbaPath = path.resolve(
     process.cwd(),
