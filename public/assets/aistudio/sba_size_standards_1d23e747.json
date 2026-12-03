@@ -1,0 +1,27 @@
+{
+  "236220": {
+    "description": "Commercial and Institutional Building Construction",
+    "max_employees": null,
+    "max_revenue_usd": 45000000
+  },
+  "332710": {
+    "description": "Machine Shops",
+    "max_employees": 500,
+    "max_revenue_usd": null
+  },
+  "541511": {
+    "description": "Custom Computer Programming Services",
+    "max_employees": null,
+    "max_revenue_usd": 34000000
+  },
+  "541611": {
+    "description": "Administrative Management and General Management Consulting Services",
+    "max_employees": null,
+    "max_revenue_usd": 24500000
+  },
+  "541715": {
+    "description": "Research and Development in the Physical, Engineering, and Life Sciences (except Nanotechnology and Biotechnology)",
+    "max_employees": 1000,
+    "max_revenue_usd": null
+  }
+}

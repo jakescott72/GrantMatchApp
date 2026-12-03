@@ -1,0 +1,6 @@
+{
+  "name": "GrantMatch",
+  "description": "Match small businesses to federal Grants.gov opportunities using plain-language intake, SBA size filtering, and verbatim notice evidence.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
