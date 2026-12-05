@@ -7,7 +7,7 @@ import {
   RefreshCw,
   RotateCcw,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ENTITY_TYPES,
   NAICS_CATALOG,
@@ -22,6 +22,11 @@ import type {
   SbaStandardsMap,
 } from '../types/business';
 import { formatCurrencyInput } from '../utils/businessParser';
+import {
+  fetchNaicsDictionary,
+  searchNaicsLocal,
+  type NaicsDictionaryItem,
+} from '../utils/naicsDictionary';
 
 interface ProfileCardProps {
   profile: BusinessProfile;
@@ -110,24 +115,25 @@ export function ProfileCard({
     onConfirmAndMatch();
   };
 
-  const handleNaicsSelect = (code: string) => {
-    const match = NAICS_CATALOG.find((item) => item.code === code);
-    const sbaMatch = sbaStandards[code];
-    onUpdateField('naicsCode', code);
-    if (match) {
-      onUpdateField('naicsTitle', match.title);
-    } else if (sbaMatch) {
-      onUpdateField('naicsTitle', sbaMatch.description);
-    }
-  };
+  const [naicsItems, setNaicsItems] = useState<NaicsDictionaryItem[]>([]);
+  const [naicsQuery, setNaicsQuery] = useState('');
+  const [isNaicsDropdownOpen, setIsNaicsDropdownOpen] = useState(false);
 
-  // Merge SBA standards NAICS codes into dropdown options so all attached SBA NAICS codes are selectable
-  const combinedNaicsOptions = [
-    ...NAICS_CATALOG.map((item) => ({ code: item.code, title: item.title })),
-    ...Object.entries(sbaStandards)
-      .filter(([code]) => !NAICS_CATALOG.some((n) => n.code === code))
-      .map(([code, item]) => ({ code, title: item.description })),
-  ].sort((a, b) => a.code.localeCompare(b.code));
+  useEffect(() => {
+    fetchNaicsDictionary().then((items) => {
+      setNaicsItems(items);
+    });
+  }, []);
+
+  const filteredNaics = searchNaicsLocal(naicsItems, naicsQuery || profile.naicsCode || '', 80);
+
+  const handleNaicsSelectEntry = (item: NaicsDictionaryItem) => {
+    setValidationError(null);
+    onUpdateField('naicsCode', item.code);
+    onUpdateField('naicsTitle', item.title);
+    setNaicsQuery('');
+    setIsNaicsDropdownOpen(false);
+  };
 
   if (!hasAnalyzed) {
     return (
@@ -451,7 +457,7 @@ export function ProfileCard({
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-12 relative">
           <input
             id="field-naics-code"
             type="text"
@@ -462,38 +468,59 @@ export function ProfileCard({
               setValidationError(null);
               const cleaned = e.target.value.replace(/[^0-9]/g, '').slice(0, 6);
               onUpdateField('naicsCode', cleaned);
-              const matched = combinedNaicsOptions.find((n) => n.code === cleaned);
-              if (matched) {
-                onUpdateField('naicsTitle', matched.title);
+              const found = naicsItems.find((n) => n.code === cleaned);
+              if (found) {
+                onUpdateField('naicsTitle', found.title);
               }
             }}
             placeholder="6-digit code"
             className="block min-h-11 w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 placeholder:font-sans placeholder:text-slate-400 transition-colors focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15 sm:col-span-4"
           />
-          <select
-            aria-label="Select standard NAICS industry classification"
-            value={
-              combinedNaicsOptions.some((n) => n.code === profile.naicsCode)
-                ? profile.naicsCode
-                : ''
-            }
-            onChange={(e) => {
-              if (e.target.value) {
-                setValidationError(null);
-                handleNaicsSelect(e.target.value);
-              }
-            }}
-            className="block min-h-11 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 transition-colors focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15 sm:col-span-8"
-          >
-            <option value="">
-              {profile.naicsTitle || 'Choose a standard NAICS industry...'}
-            </option>
-            {combinedNaicsOptions.map((item) => (
-              <option key={item.code} value={item.code}>
-                {item.code} — {item.title}
-              </option>
-            ))}
-          </select>
+          <div className="relative sm:col-span-8">
+            <input
+              type="text"
+              value={isNaicsDropdownOpen ? naicsQuery : (profile.naicsTitle ? `${profile.naicsCode} — ${profile.naicsTitle}` : naicsQuery)}
+              onFocus={() => setIsNaicsDropdownOpen(true)}
+              onChange={(e) => {
+                setNaicsQuery(e.target.value);
+                setIsNaicsDropdownOpen(true);
+              }}
+              placeholder="Search 2022 NAICS industries, keywords, or codes..."
+              className="block min-h-11 w-full rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+            />
+            {isNaicsDropdownOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-10"
+                  onClick={() => setIsNaicsDropdownOpen(false)}
+                />
+                <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg">
+                  {filteredNaics.length === 0 ? (
+                    <div className="px-4 py-3 text-xs text-slate-500">
+                      No matching 2022 NAICS industries found.
+                    </div>
+                  ) : (
+                    filteredNaics.map((item) => (
+                      <button
+                        key={item.code}
+                        type="button"
+                        onClick={() => handleNaicsSelectEntry(item)}
+                        className={`flex w-full flex-col px-3.5 py-2 text-left text-xs transition-colors hover:bg-slate-100 cursor-pointer ${
+                          profile.naicsCode === item.code ? 'bg-slate-50 font-semibold' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-medium text-slate-900">{item.code}</span>
+                          <span className="text-[10px] text-slate-400 uppercase">{item.level}</span>
+                        </div>
+                        <span className="text-slate-700">{item.title}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
 
         {sbaPreview && (

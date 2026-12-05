@@ -156,32 +156,64 @@ export default function App() {
     const clientRedaction = scrubPii(description);
     setLastRedaction(clientRedaction);
 
-    // Instant local parse (under 10ms)
-    await new Promise((r) => setTimeout(r, 80));
-
     try {
-      const result = analyzeBusinessDescription(clientRedaction.sanitizedText);
-      if (!result.profile) {
-        throw new Error('Could not analyze business description.');
+      const res = await fetch('/api/analyze-business', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description }),
+      });
+
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.error || 'Failed to analyze business description.');
       }
 
-      setProfile(result.profile);
+      const data = await res.json();
+      if (!data.profile) {
+        throw new Error('Invalid analysis response from server.');
+      }
+
+      if (data.redaction) {
+        setLastRedaction(data.redaction);
+      }
+
+      setProfile(data.profile);
       setLastExtractedProfile({
-        ...result.profile,
-        ownerStatuses: [...result.profile.ownerStatuses],
+        ...data.profile,
+        ownerStatuses: [...data.profile.ownerStatuses],
       });
-      setInferredFields(result.inferredFields ?? []);
+      setInferredFields(data.inferredFields ?? []);
       setHasAnalyzed(true);
       setIsConfirmed(false);
       setMatchResult(null);
       setMatchError(null);
       setCurrentSlide(2);
     } catch (err) {
-      setAnalyzeError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to analyze business description. Please try again.'
-      );
+      console.warn('Server analyze failed, falling back to local heuristic parse:', err);
+      try {
+        const result = analyzeBusinessDescription(clientRedaction.sanitizedText);
+        if (!result.profile) {
+          throw new Error('Could not analyze business description.');
+        }
+
+        setProfile(result.profile);
+        setLastExtractedProfile({
+          ...result.profile,
+          ownerStatuses: [...result.profile.ownerStatuses],
+        });
+        setInferredFields(result.inferredFields ?? []);
+        setHasAnalyzed(true);
+        setIsConfirmed(false);
+        setMatchResult(null);
+        setMatchError(null);
+        setCurrentSlide(2);
+      } catch (localErr) {
+        setAnalyzeError(
+          localErr instanceof Error
+            ? localErr.message
+            : 'Failed to analyze business description. Please try again.'
+        );
+      }
     } finally {
       setIsAnalyzing(false);
     }

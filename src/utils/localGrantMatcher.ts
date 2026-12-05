@@ -231,11 +231,50 @@ export function evaluateEligibility(
       e.includes('business')
     );
 
+  const isForProfitOrBusiness = profile.entityType !== '501(c)(3) Nonprofit';
+  const isNonprofit = profile.entityType === '501(c)(3) Nonprofit';
+
   const isUsBased = Boolean(profile.state && profile.state.trim().length > 0);
   const filteredDisqualifiers = (grant.checklist?.disqualifiers || []).filter(disq => {
     if (!disq || typeof disq !== 'string') return false;
     if (isUsBased && isForeignExclusion(disq)) return false;
     if (isBrokenFragment(disq)) return false;
+
+    const lower = disq.toLowerCase();
+
+    if (isForProfitOrBusiness) {
+      if (
+        lower.includes('higher education') ||
+        lower.includes('university') ||
+        lower.includes('universities') ||
+        lower.includes('federal agency') ||
+        lower.includes('federal agencies') ||
+        lower.includes('government facility') ||
+        lower.includes('government facilities') ||
+        lower.includes('government organization') ||
+        lower.includes('state government') ||
+        lower.includes('individuals are not eligible') ||
+        lower.includes('nonprofits are not eligible') ||
+        lower.includes('nonprofit organizations are not eligible') ||
+        lower.includes('ffrdc') ||
+        lower.includes('national laboratory') ||
+        lower.includes('uarc')
+      ) {
+        return false;
+      }
+    }
+
+    if (isNonprofit) {
+      if (
+        lower.includes('for-profit') ||
+        lower.includes('for profit') ||
+        lower.includes('commercial entities') ||
+        lower.includes('commercial organizations')
+      ) {
+        return false;
+      }
+    }
+
     return true;
   });
   const passagesText = (grant.passages || []).map(p => p.text).join(' ').toLowerCase();
@@ -243,24 +282,40 @@ export function evaluateEligibility(
   let genuineRestriction: string | null = null;
   for (const disq of filteredDisqualifiers) {
     const lower = disq.toLowerCase();
-    if (
-      lower.includes('for-profit') ||
-      lower.includes('for profit') ||
-      lower.includes('commercial') ||
-      lower.includes('lead applicant') ||
-      lower.includes('subaward only') ||
-      lower.includes('ihe only') ||
-      lower.includes('nonprofit only') ||
-      lower.includes('matching') ||
-      lower.includes('cost share') ||
-      lower.includes('not eligible')
-    ) {
-      genuineRestriction = disq;
-      break;
+    if (isForProfitOrBusiness) {
+      if (
+        lower.includes('for-profit') ||
+        lower.includes('for profit') ||
+        lower.includes('commercial') ||
+        lower.includes('lead applicant') ||
+        lower.includes('subaward only') ||
+        lower.includes('ihe only') ||
+        lower.includes('nonprofit only') ||
+        lower.includes('matching') ||
+        lower.includes('cost share') ||
+        lower.includes('previous awardees') ||
+        lower.includes('concept paper') ||
+        lower.includes('not eligible')
+      ) {
+        genuineRestriction = disq;
+        break;
+      }
+    } else if (isNonprofit) {
+      if (
+        lower.includes('nonprofit only') ||
+        lower.includes('nonprofits not eligible') ||
+        lower.includes('matching') ||
+        lower.includes('cost share') ||
+        lower.includes('previous awardees') ||
+        lower.includes('concept paper')
+      ) {
+        genuineRestriction = disq;
+        break;
+      }
     }
   }
 
-  if (!genuineRestriction) {
+  if (!genuineRestriction && isForProfitOrBusiness) {
     if (passagesText.includes('for-profit organizations are not eligible') || passagesText.includes('profit-making organizations are not eligible')) {
       genuineRestriction = 'For-profit organizations are not eligible as lead applicants.';
     }
@@ -269,7 +324,10 @@ export function evaluateEligibility(
   let tier: EligibilityTier = 'Likely Eligible';
   let entityWarningReason: string | null = null;
 
-  if (genuineRestriction) {
+  if (filteredDisqualifiers.length === 0) {
+    tier = 'Likely Eligible';
+    entityWarningReason = null;
+  } else if (genuineRestriction) {
     tier = 'Possibly Eligible';
     entityWarningReason = genuineRestriction;
   } else if (!allowsCommercialOrSmallBiz) {
@@ -277,6 +335,7 @@ export function evaluateEligibility(
     entityWarningReason = `Notice entity types (${grant.checklist.entity_types.join(', ')}) do not explicitly list commercial or small business entities.`;
   } else {
     tier = 'Likely Eligible';
+    entityWarningReason = null;
   }
 
   const hasOwnerPref = (grant.checklist?.owner_status_preferences || []).length > 0 && profile.ownerStatuses.length > 0;
@@ -317,67 +376,175 @@ function hasWholeWordMatch(text: string, keyword: string): boolean {
   }
 }
 
-/**
- * Stage 2 — Applicant Fit Scoring (Second Pass on Eligible Grants Only)
- * Enforces strict Title-anchored industry keyword rules:
- * - Blocks all demographic/identity words like women, minority, veteran, small, business
- * - Requires "defense" to pair with an aerospace/engineering/hardware word
- */
+const EXCEPTIONS_ENDING_IN_ING = new Set([
+  "baking", "catering", "welding", "roofing", "plumbing", "trucking", "shipping", "mining", "farming", "logging", "printing", "packaging", "machining"
+]);
+
+const BROAD_TECH_METHOD_NOUNS = new Set([
+  "computer", "computers", "computing", "software", "hardware", "digital", "online", "web", "website", "app", "apps", "application", "applications", "platform", "platforms", "data", "database", "information", "network", "networks", "model", "models", "modeling", "method", "methods", "methodology", "tool", "tools", "approach", "approaches", "device", "devices", "process", "processes", "analysis", "assessment", "based", "novel", "new", "advanced", "innovative"
+]);
+
+const DYNAMIC_KEYWORD_STRIP_SET = new Set([
+  // standard English stopwords
+  'and', 'the', 'a', 'an', 'in', 'on', 'for', 'with', 'to', 'of', 'by', 'is', 'are', 'as', 'at', 'from', 'or', 'not', 'this', 'that', 'it', 'its', 'be', 'have', 'has', 'had', 'do', 'does', 'did', 'but', 'they', 'their', 'we', 'our', 'you', 'your', 'he', 'she', 'his', 'her', 'which', 'who', 'whom', 'what', 'where', 'when', 'why', 'how', 'all', 'any', 'both', 'each', 'few', 'more', 'most', 'other', 'some', 'such', 'no', 'nor', 'too', 'very', 's', 't', 'can', 'will', 'just', 'don', 'should', 'now',
+  // demographic & entity terms
+  'women', 'woman', 'minority', 'veteran', 'sdvosb', 'hubzone', 'wosb', 'mbe', 'small', 'business', 'businesses', 'company', 'enterprise', 'firm', 'llc', 'inc', 'corp', 'corporation', 'owner', 'owned',
+  // universal NAICS structural boilerplate
+  'manufacturing', 'manufacturer', 'manufacturers', 'services', 'service', 'retail', 'wholesale', 'trade', 'commercial', 'industrial', 'other', 'all', 'except', 'including', 'miscellaneous', 'related', 'general', 'specialty', 'special', 'custom', 'products', 'product', 'goods', 'materials', 'equipment', 'machinery', 'systems', 'system', 'stores', 'shop', 'studio', 'studios', 'center', 'centers', 'facilities', 'operations', 'activities', 'management', 'consulting', 'support', 'solutions', 'technology', 'technologies', 'research', 'development', 'innovation', 'science', 'scientific', 'training', 'program', 'project'
+]);
+
 export function computeApplicantFit(profile: BusinessProfile, grant: CachedGrant): {
   applicantFit: 'Strong Fit' | 'Moderate Fit' | 'Low Fit';
   fitReason: string;
 } {
-  const profileText = [
+  const naicsCode = profile.naicsCode || '';
+  const sector2 = naicsCode.slice(0, 2);
+  const profileDesc = [
     profile.naicsTitle || '',
     profile.businessSummary || ''
   ].join(' ').toLowerCase();
 
-  const domainKeywords: string[] = [];
-  for (const sectorWords of Object.values(CURATED_SECTOR_DICTIONARY)) {
-    for (const word of sectorWords) {
-      const lowerWord = word.toLowerCase();
-      if (BLOCKED_IDENTITY_WORDS.has(lowerWord)) continue;
-      if (lowerWord === 'defense') {
-        const hasAeroOrHw = Array.from(AEROSPACE_ENGINEERING_HARDWARE_WORDS).some(hw => hasWholeWordMatch(profileText, hw));
-        if (!hasAeroOrHw) continue;
-      }
-      if (hasWholeWordMatch(profileText, lowerWord)) {
-        domainKeywords.push(lowerWord);
-      }
+  const agencyAndAlnText = [
+    grant.agency || '',
+    grant.displayAgency || '',
+    grant.opportunity_number || '',
+    grant.title || '',
+    grant.displayTitle || '',
+    Array.isArray((grant as any).assistance_listings) ? (grant as any).assistance_listings.join(' ') : '',
+    (grant as any).assistance_listing_title || '',
+    ...(grant.passages?.map(p => p.text) || [])
+  ].join(' ').toLowerCase();
+
+  // 1. Universal 2-Digit NAICS → Federal Agency / Assistance Listing (ALN) Domain Gate
+  // 93.xxx / NIH / CDC / FDA / HHS ("Biomedical", "Health", "Clinical")
+  const isHHS = agencyAndAlnText.includes('93.') || agencyAndAlnText.includes('nih') || agencyAndAlnText.includes('national institutes of health') || agencyAndAlnText.includes('cdc') || agencyAndAlnText.includes('centers for disease control') || agencyAndAlnText.includes('fda') || agencyAndAlnText.includes('food and drug administration') || agencyAndAlnText.includes('hhs') || agencyAndAlnText.includes('health and human services') || agencyAndAlnText.includes('biomedical') || agencyAndAlnText.includes('clinical') || agencyAndAlnText.includes('health');
+  if (isHHS) {
+    const hasBiomedNAICS = sector2 === '62' || naicsCode.startsWith('3254') || naicsCode.startsWith('3391') || naicsCode.startsWith('54171');
+    const hasHealthTerms = profileDesc.includes('health') || profileDesc.includes('medical') || profileDesc.includes('biomedical') || profileDesc.includes('biotech') || profileDesc.includes('clinical') || profileDesc.includes('therapeutic') || profileDesc.includes('pharma') || profileDesc.includes('diagnostic') || profileDesc.includes('genomic') || profileDesc.includes('hospital') || profileDesc.includes('physician');
+    if (!hasBiomedNAICS && !hasHealthTerms) {
+      return {
+        applicantFit: 'Low Fit',
+        fitReason: 'Agency requires biomedical, health, or clinical NAICS sector or health capabilities'
+      };
     }
   }
-  const uniqueDomainKeywords = Array.from(new Set(domainKeywords));
 
-  const titleText = (grant.title || grant.displayTitle || '').toLowerCase();
-  const matchedTitleWords: string[] = [];
-  for (const kw of uniqueDomainKeywords) {
-    if (hasWholeWordMatch(titleText, kw)) {
-      matchedTitleWords.push(kw);
+  // 12.xxx / DOD / Army / Navy / Air Force / DARPA
+  const isDOD = agencyAndAlnText.includes('12.') || agencyAndAlnText.includes('dod') || agencyAndAlnText.includes('department of defense') || agencyAndAlnText.includes('army') || agencyAndAlnText.includes('navy') || agencyAndAlnText.includes('air force') || agencyAndAlnText.includes('darpa') || agencyAndAlnText.includes('defense');
+  if (isDOD) {
+    const hasDefenseNAICS = ['23', '31', '32', '33', '48', '49', '51', '54'].includes(sector2);
+    const hasDefenseTerms = profileDesc.includes('defense') || profileDesc.includes('military') || profileDesc.includes('engineering') || profileDesc.includes('aerospace') || profileDesc.includes('machining') || profileDesc.includes('hardware') || profileDesc.includes('logistics') || profileDesc.includes('tech') || profileDesc.includes('cyber') || profileDesc.includes('software') || profileDesc.includes('manufacturing') || profileDesc.includes('construction');
+    if (!hasDefenseNAICS && !hasDefenseTerms) {
+      return {
+        applicantFit: 'Low Fit',
+        fitReason: 'Agency requires manufacturing, tech, R&D, construction, logistics NAICS or defense/engineering capabilities'
+      };
     }
   }
 
-  if (matchedTitleWords.length === 0) {
-    return {
-      applicantFit: 'Low Fit',
-      fitReason: 'No domain match in title'
-    };
+  // 47.xxx / NSF, 43.xxx / NASA, 81.xxx / DOE
+  const isNSFNASADOE = agencyAndAlnText.includes('47.') || agencyAndAlnText.includes('nsf') || agencyAndAlnText.includes('national science foundation') || agencyAndAlnText.includes('43.') || agencyAndAlnText.includes('nasa') || agencyAndAlnText.includes('national aeronautics') || agencyAndAlnText.includes('81.') || agencyAndAlnText.includes('department of energy') || agencyAndAlnText.includes('doe');
+  if (isNSFNASADOE) {
+    const hasStemNAICS = ['22', '31', '32', '33', '51', '54', '61'].includes(sector2);
+    const hasStemTerms = profileDesc.includes('research') || profileDesc.includes('science') || profileDesc.includes('scientific') || profileDesc.includes('r&d') || profileDesc.includes('energy') || profileDesc.includes('solar') || profileDesc.includes('physics') || profileDesc.includes('chemistry') || profileDesc.includes('biology') || profileDesc.includes('engineering') || profileDesc.includes('tech') || profileDesc.includes('education') || profileDesc.includes('stem') || profileDesc.includes('manufacturing');
+    if (!hasStemNAICS && !hasStemTerms) {
+      return {
+        applicantFit: 'Low Fit',
+        fitReason: 'Agency requires STEM, R&D, tech, manufacturing, energy, or education NAICS or scientific R&D capabilities'
+      };
+    }
+  }
+
+  // 10.xxx / USDA
+  const isUSDA = agencyAndAlnText.includes('10.') || agencyAndAlnText.includes('usda') || agencyAndAlnText.includes('department of agriculture') || agencyAndAlnText.includes('agricultural');
+  if (isUSDA) {
+    const hasAgNAICS = sector2 === '11' || naicsCode.startsWith('311') || naicsCode.startsWith('312') || sector2 === '722';
+    const hasAgTerms = profile.ownerStatuses.includes('Rural') || profileDesc.includes('rural') || profileDesc.includes('farm') || profileDesc.includes('agricultur') || profileDesc.includes('food') || profileDesc.includes('crop') || profileDesc.includes('forestry') || profileDesc.includes('bakery') || profileDesc.includes('baking') || profileDesc.includes('restaurant') || profileDesc.includes('bev');
+    if (!hasAgNAICS && !hasAgTerms) {
+      return {
+        applicantFit: 'Low Fit',
+        fitReason: 'USDA grants require agriculture, food, forestry, or rural sector/focus'
+      };
+    }
+  }
+
+  // 45.xxx / NEA / NEH
+  const isNEANEH = agencyAndAlnText.includes('45.') || agencyAndAlnText.includes('nea') || agencyAndAlnText.includes('neh') || agencyAndAlnText.includes('national endowment for the arts') || agencyAndAlnText.includes('national endowment for the humanities');
+  if (isNEANEH) {
+    const hasArtsNAICS = ['51', '61', '71'].includes(sector2) || naicsCode.startsWith('327110');
+    const hasArtsTerms = profileDesc.includes('art') || profileDesc.includes('culture') || profileDesc.includes('humanities') || profileDesc.includes('media') || profileDesc.includes('craft') || profileDesc.includes('design') || profileDesc.includes('museum') || profileDesc.includes('theater') || profileDesc.includes('music') || profileDesc.includes('literary');
+    if (!hasArtsNAICS && !hasArtsTerms) {
+      return {
+        applicantFit: 'Low Fit',
+        fitReason: 'NEA/NEH grants require arts, culture, media, humanities, or craft sector or cultural focus'
+      };
+    }
+  }
+
+  // 2. Sector-Agnostic Dynamic Keyword Extraction with -ing & Tech Noun Filters
+  const rawTokens = profileDesc.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/);
+  const candidateKeywords: string[] = [];
+  for (const token of rawTokens) {
+    const clean = token.trim();
+    if (clean.length >= 4 && !DYNAMIC_KEYWORD_STRIP_SET.has(clean)) {
+      if (BROAD_TECH_METHOD_NOUNS.has(clean)) {
+        continue;
+      }
+      if (clean.endsWith('ing') && !EXCEPTIONS_ENDING_IN_ING.has(clean)) {
+        continue;
+      }
+      candidateKeywords.push(clean);
+    }
+  }
+  const uniqueKeywords = Array.from(new Set(candidateKeywords));
+
+  const titleAndAlnText = [
+    grant.title || '',
+    grant.displayTitle || '',
+    (grant as any).assistance_listing_title || '',
+    Array.isArray((grant as any).assistance_listings) ? (grant as any).assistance_listings.join(' ') : ''
+  ].join(' ').toLowerCase();
+
+  const titleMatches: string[] = [];
+  for (const kw of uniqueKeywords) {
+    if (hasWholeWordMatch(titleAndAlnText, kw)) {
+      titleMatches.push(kw);
+    }
   }
 
   const prioritiesText = (grant.checklist?.scoring_priorities || []).join(' ').toLowerCase();
-  const hasPriorityMatch = matchedTitleWords.some(kw => hasWholeWordMatch(prioritiesText, kw));
+  const priorityMatches: string[] = [];
+  for (const kw of uniqueKeywords) {
+    if (hasWholeWordMatch(prioritiesText, kw)) {
+      priorityMatches.push(kw);
+    }
+  }
 
-  const reason = `Title: ${matchedTitleWords.join(', ')}`;
-  if (hasPriorityMatch) {
-    return {
-      applicantFit: 'Strong Fit',
-      fitReason: reason
-    };
+  const allMatchedWords = Array.from(new Set([...titleMatches, ...priorityMatches]));
+  const reason = allMatchedWords.length > 0 ? `Title: ${allMatchedWords.join(', ')}` : 'Agency domain gate passed';
+
+  // 3. Multi-Keyword Corroboration Thresholds
+  let applicantFit: 'Strong Fit' | 'Moderate Fit' | 'Low Fit' = 'Low Fit';
+
+  if (titleMatches.length >= 2 || (titleMatches.length >= 1 && priorityMatches.length >= 2)) {
+    applicantFit = 'Strong Fit';
+  } else if ((titleMatches.length === 1 && priorityMatches.length < 2) || (titleMatches.length === 0 && priorityMatches.length >= 3)) {
+    applicantFit = 'Moderate Fit';
   } else {
+    applicantFit = 'Low Fit';
+  }
+
+  if (applicantFit === 'Low Fit') {
     return {
-      applicantFit: 'Moderate Fit',
-      fitReason: reason
+      applicantFit: 'Low Fit',
+      fitReason: 'Insufficient distinct keyword corroboration in title or scoring priorities'
     };
   }
+
+  return {
+    applicantFit,
+    fitReason: reason
+  };
 }
 
 type SbFocusType = 'SBIR / STTR Set-Aside' | 'Small Business Dedicated' | 'Open to Small Business (Broad)';

@@ -10,6 +10,7 @@ import {
   getCacheMetadata,
   getSbaStandards,
 } from './server/grantCache.ts';
+import { validateAndEnrichNaics } from './server/naicsDictionary.ts';
 import {
   formatGeminiError,
   generateStructuredContent,
@@ -180,7 +181,7 @@ async function startServer() {
         ].join('\n'),
         config: {
             systemInstruction:
-              'You extract structured U.S. small business eligibility attributes from a plain-English business description. Return strictly valid JSON matching the schema. Only extract values supported by the text; leave unknown fields empty or null. Map entityType strictly to one of: "LLC", "C-Corporation", "S-Corporation", "Sole Proprietorship", "Partnership", "501(c)(3) Nonprofit", "Cooperative", or "". Map state to a 2-letter US postal code (e.g. "DC", "OH", "OR") or "". Map ownerStatuses strictly from ["WOSB", "MBE", "VOSB", "SDVOSB", "8(a)", "HUBZone", "Rural"].',
+              'You extract structured U.S. small business eligibility attributes from a plain-English business description. Return strictly valid JSON matching the schema. You MUST infer the single most accurate 6-digit 2022 U.S. NAICS code based on the company\'s primary product or service. Never leave `naics_code` empty or \'Unknown\'. Map entityType strictly to one of: "LLC", "C-Corporation", "S-Corporation", "Sole Proprietorship", "Partnership", "501(c)(3) Nonprofit", "Cooperative", or "". Map state to a 2-letter US postal code (e.g. "DC", "OH", "OR") or "". Map ownerStatuses strictly from ["WOSB", "MBE", "VOSB", "SDVOSB", "8(a)", "HUBZone", "Rural"].',
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -189,6 +190,8 @@ async function startServer() {
                 state: { type: Type.STRING },
                 headcount: { type: Type.INTEGER, nullable: true },
                 annualRevenueUsd: { type: Type.NUMBER, nullable: true },
+                naics_code: { type: Type.STRING },
+                naics_title: { type: Type.STRING },
                 naicsCode: { type: Type.STRING },
                 naicsTitle: { type: Type.STRING },
                 ownerStatuses: {
@@ -200,8 +203,8 @@ async function startServer() {
               required: [
                 'entityType',
                 'state',
-                'naicsCode',
-                'naicsTitle',
+                'naics_code',
+                'naics_title',
                 'ownerStatuses',
                 'businessSummary',
               ],
@@ -214,6 +217,8 @@ async function startServer() {
         state?: string;
         headcount?: number | null;
         annualRevenueUsd?: number | null;
+        naics_code?: string;
+        naics_title?: string;
         naicsCode?: string;
         naicsTitle?: string;
         ownerStatuses?: string[];
@@ -233,8 +238,11 @@ async function startServer() {
           ? String(Math.round(parsed.headcount))
           : '';
       const annualRevenue = normalizeRevenueDisplay(parsed.annualRevenueUsd);
-      const naicsCode = (parsed.naicsCode || '').replace(/[^0-9]/g, '').slice(0, 6);
-      const naicsTitle = (parsed.naicsTitle || '').trim();
+      const rawNaicsCode = (parsed.naics_code || parsed.naicsCode || '').match(/\b\d{6}\b/)?.[0] || '';
+      const rawNaicsTitle = (parsed.naics_title || parsed.naicsTitle || '').trim();
+      const validatedNaics = validateAndEnrichNaics(rawNaicsCode, rawNaicsTitle, redaction.sanitizedText);
+      const naicsCode = validatedNaics.code;
+      const naicsTitle = validatedNaics.title;
       const ownerStatuses = Array.isArray(parsed.ownerStatuses)
         ? (Array.from(
             new Set(
