@@ -63,7 +63,7 @@ export function IntakePanel({
             value={description}
             onChange={(e) => onDescriptionChange(e.target.value)}
             placeholder="Describe what you do, your entity type (LLC, C-Corp, Nonprofit), state, team size, annual revenue, and any owner designations (WOSB, MBE, Veteran)..."
-            className="block w-full resize-y rounded-xl border border-slate-200 bg-white px-5 py-4 text-base leading-relaxed text-slate-900 placeholder:text-slate-400 shadow-2xs transition-colors focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/12"
+            className="block w-full resize-y rounded-xl border border-slate-200 bg-white px-5 py-4 text-base leading-relaxed text-slate-900 caret-slate-900 placeholder:text-slate-400 shadow-2xs transition-colors focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/12"
           />
 
           {livePiiPreview && livePiiPreview.totalRedacted > 0 && (
@@ -241,7 +241,7 @@ export function IntakePanel({
           value={description}
           onChange={(e) => onDescriptionChange(e.target.value)}
           placeholder="Describe your small business..."
-          className="block w-full resize-y rounded-md border border-slate-300 bg-white px-4 py-3 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 transition-colors focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+          className="block w-full resize-y rounded-md border border-slate-300 bg-white px-4 py-3 text-sm leading-relaxed text-slate-900 caret-slate-900 placeholder:text-slate-400 transition-colors focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
         />
 
         {livePiiPreview && livePiiPreview.totalRedacted > 0 && (
