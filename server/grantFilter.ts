@@ -268,10 +268,17 @@ export function filterGrantsForProfile(
 
   selected.sort(sortByDeadline);
 
+  const totalCorpus = grants.length;
+  const eligibleCount = passed.length;
+  const disqualifiedCount = totalCorpus - eligibleCount;
+
   return {
     survivingGrants: selected,
     excludedGrants,
     stats: {
+      totalCorpus,
+      eligibleCount,
+      disqualifiedCount,
       totalCached: grants.length,
       droppedDeadline,
       droppedState,

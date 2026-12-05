@@ -18,17 +18,20 @@ export function PrivacyFooter({
       className="mt-auto border-t border-slate-200 bg-white"
     >
       <div className="mx-auto flex max-w-6xl flex-col gap-3 px-6 py-5 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-        <div className="flex items-start gap-3 sm:items-center">
+        <div className="relative flex items-start gap-3 sm:items-center group">
           <ShieldCheck
             className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 sm:mt-0"
             aria-hidden="true"
           />
-          <p className="text-xs leading-relaxed text-slate-600">
-            <span className="font-semibold text-slate-800">Ephemeral session memory:</span>{' '}
-            No user accounts or persistent databases are used, and emails, phone numbers,
-            SSNs, and EINs are stripped via regex prior to AI analysis. Closing or
-            refreshing this page clears all session inputs.
-          </p>
+          <div className="relative inline-block">
+            <span className="text-xs font-semibold text-slate-800 cursor-help underline decoration-dotted underline-offset-4">
+              Ephemeral session memory
+            </span>
+            <div className="absolute bottom-full left-0 mb-2 hidden group-hover:block z-30 w-80 rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700 shadow-xl">
+              <span className="font-semibold block text-slate-900 mb-1">Session Privacy &amp; Security:</span>
+              No user accounts or persistent databases are used, and emails, phone numbers, SSNs, and EINs are stripped via regex prior to AI analysis. Closing or refreshing this page clears all session inputs.
+            </div>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">

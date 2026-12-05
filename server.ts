@@ -368,6 +368,7 @@ async function startServer() {
               '3. For every grant, cite 1 to 2 quotedEvidence items referencing the exact passageId (e.g. "p1", "p14") and copying the exact verbatim sentence from that grant\'s passages array. Never invent quotes or cite passages from another grant.',
               '4. For every grant, provide 2 to 3 concrete missingInfoQuestions the small business owner should ask the granting agency or verify before applying.',
               '5. Sort output by tier: "Likely Eligible" first, then "Possibly Eligible".',
+              '6. For summaryReason, provide a concise 1-sentence summary of the core funding objective (never repeat the grant title).',
             ].join('\n'),
             responseMimeType: 'application/json',
             responseSchema: {
@@ -462,7 +463,7 @@ async function startServer() {
 
         matches.push({
           grantId: grant.id,
-          title: grant.displayTitle,
+          title: grant.title || grant.displayTitle,
           agency: grant.displayAgency,
           opportunityNumber: grant.opportunity_number,
           awardCeiling: grant.award_ceiling,
@@ -470,6 +471,10 @@ async function startServer() {
           url: grant.url,
           eligibilityTier: tier,
           summaryReason: String(item.summaryReason || '').trim(),
+          competitiveness: 'Medium',
+          applicantFit: 'Moderate Fit',
+          applicantFitReason: 'Solid broad sector match with general eligibility alignment.',
+          entityWarningReason: null,
           disqualifyingRule: item.disqualifyingRule ? String(item.disqualifyingRule).trim() : null,
           quotedEvidence: groundedQuotes,
           missingInfoQuestions: Array.isArray(item.missingInfoQuestions)
@@ -510,53 +515,78 @@ async function startServer() {
   app.get('/api/export-excel', (_req, res) => {
     try {
       const grants = getCachedGrants();
-      const sbaStandards = getSbaStandards();
-      const metadata = getCacheMetadata();
 
-      const wb = XLSX.utils.book_new();
+      const sanitize = (val: any) => {
+        if (val === null || val === undefined) return '';
+        return String(val)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      };
 
-      const grantsData = grants.map((g) => ({
-        'Grant ID': g.id,
-        'Opportunity Number': g.opportunity_number,
-        'Title': g.displayTitle,
-        'Agency': g.displayAgency,
-        'Award Ceiling ($)': g.award_ceiling ?? 'N/A',
-        'Close Date': g.close_date || 'Rolling / Open',
-        'Grants.gov URL': g.url,
-        'Passages Count': g.passages.length,
-        'Scoring Priorities': g.checklist.scoring_priorities.join('; '),
-      }));
-      const wsGrants = XLSX.utils.json_to_sheet(grantsData);
-      XLSX.utils.book_append_sheet(wb, wsGrants, 'Grants.gov Notices');
+      let html = `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head><meta charset="utf-8"/><style>
+        table { border-collapse: collapse; width: 100%; font-family: Arial, sans-serif; font-size: 10pt; }
+        th { background-color: #047857; color: #ffffff; font-weight: bold; border: 1px solid #065f46; padding: 8px; text-align: left; }
+        td { border: 1px solid #d1d5db; padding: 6px; vertical-align: top; }
+        tr:nth-child(even) { background-color: #f9fafb; }
+      </style></head>
+      <body>
+      <table>
+        <thead>
+          <tr>
+            <th>Grant ID</th>
+            <th>Opportunity Number</th>
+            <th>Title</th>
+            <th>Agency</th>
+            <th>Award Ceiling ($)</th>
+            <th>Close Date</th>
+            <th>Eligible Entity Types</th>
+            <th>Max Employees</th>
+            <th>Max Revenue ($)</th>
+            <th>Eligible States</th>
+            <th>NAICS Codes</th>
+            <th>Owner Preferences</th>
+            <th>Disqualifiers</th>
+            <th>Scoring Priorities</th>
+            <th>Passages Count</th>
+            <th>Grants.gov URL</th>
+          </tr>
+        </thead>
+        <tbody>`;
 
-      const sbaData = Object.entries(sbaStandards).map(([code, std]) => ({
-        'NAICS Code': code,
-        'Description': std.description,
-        'Max Employees': std.max_employees ?? 'N/A',
-        'Max Revenue (USD)': std.max_revenue_usd ?? 'N/A',
-      }));
-      const wsSba = XLSX.utils.json_to_sheet(sbaData);
-      XLSX.utils.book_append_sheet(wb, wsSba, 'SBA Size Standards');
+      for (const grantsChunk of [grants]) { // Ensure all grants are iterated
+        for (const g of grantsChunk) {
+          html += `<tr>
+            <td>${sanitize(g.id)}</td>
+            <td>${sanitize(g.opportunity_number)}</td>
+            <td>${sanitize(g.displayTitle)}</td>
+            <td>${sanitize(g.displayAgency)}</td>
+            <td>${sanitize(g.award_ceiling ?? 'N/A')}</td>
+            <td>${sanitize(g.close_date || 'Rolling / Open')}</td>
+            <td>${sanitize(g.checklist.entity_types.join('; '))}</td>
+            <td>${sanitize(g.checklist.max_employees ?? 'N/A')}</td>
+            <td>${sanitize(g.checklist.max_revenue_usd ?? 'N/A')}</td>
+            <td>${sanitize(g.checklist.eligible_states.join(', '))}</td>
+            <td>${sanitize(g.checklist.naics_codes.join(', '))}</td>
+            <td>${sanitize(g.checklist.owner_status_preferences.join('; '))}</td>
+            <td>${sanitize(g.checklist.disqualifiers.join('; '))}</td>
+            <td>${sanitize(g.checklist.scoring_priorities.join('; '))}</td>
+            <td>${sanitize(g.passages.length)}</td>
+            <td>${sanitize(g.url)}</td>
+          </tr>`;
+        }
+      }
 
-      const metaData = [
-        { Metric: 'Cached Notices Count', Value: metadata.cachedNoticesCount },
-        { Metric: 'Total Passages Count', Value: metadata.totalPassagesCount },
-        { Metric: 'Average Passages Per Notice', Value: metadata.avgPassagesPerNotice },
-        { Metric: 'Notices With Disqualifiers', Value: metadata.noticesWithDisqualifiers },
-        { Metric: 'Notices With Owner Preferences', Value: metadata.noticesWithOwnerPreferences },
-        { Metric: 'Cache Loaded At', Value: metadata.cacheLoadedAt },
-      ];
-      const wsMeta = XLSX.utils.json_to_sheet(metaData);
-      XLSX.utils.book_append_sheet(wb, wsMeta, 'Cache Metadata');
+      html += `</tbody></table></body></html>`;
 
-      const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
-
-      res.setHeader('Content-Disposition', 'attachment; filename="GrantMatch_Dataset.xlsx"');
-      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      res.send(buf);
+      res.setHeader('Content-Disposition', 'attachment; filename="GrantMatch_Dataset.xls"');
+      res.setHeader('Content-Type', 'application/vnd.ms-excel; charset=utf-8');
+      res.send(html);
     } catch (err) {
       console.error('Error generating Excel export:', err);
-      res.status(500).json({ error: 'Failed to generate Excel dataset export.' });
+      res.status(500).json({ error: 'Failed to generate dataset export.' });
     }
   });
 

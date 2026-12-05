@@ -233,11 +233,11 @@ export function ScorecardModal({
 
           <a
             href="/api/export-excel"
-            download="GrantMatch_Dataset.xlsx"
+            download="GrantMatch_Dataset.xls"
             className="inline-flex min-h-9 items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap shadow-xs cursor-pointer"
           >
             <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Download Dataset (.xlsx)</span>
+            <span>Download Dataset (.xls)</span>
           </a>
         </div>
 

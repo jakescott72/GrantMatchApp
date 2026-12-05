@@ -6,7 +6,6 @@ import { ProfileCard } from './components/ProfileCard';
 import { ScorecardModal } from './components/ScorecardModal';
 import { ShortlistSection } from './components/ShortlistSection';
 import type {
-  AnalyzeBusinessApiResponse,
   BusinessPreset,
   BusinessProfile,
   CachedGrant,
@@ -16,7 +15,14 @@ import type {
   ProfileFieldKey,
   SbaStandardsMap,
 } from './types/business';
-import { EMPTY_PROFILE } from './utils/businessParser';
+import {
+  checkLanguageModelAvailability,
+  getCurrentEngineStatus,
+  prewarmBaseSession,
+} from './utils/onDeviceAiEngine';
+import type { EngineStatus } from './utils/onDeviceAiEngine';
+import { analyzeBusinessDescription, EMPTY_PROFILE } from './utils/businessParser';
+import { matchGrantsLocally } from './utils/localGrantMatcher';
 import { scrubPii } from './utils/piiScrubber';
 
 interface CacheMetadata {
@@ -32,6 +38,7 @@ interface CacheMetadata {
 export default function App() {
   const [description, setDescription] = useState('');
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const [engineStatus, setEngineStatus] = useState<EngineStatus>('checking');
   const [profile, setProfile] = useState<BusinessProfile>({
     ...EMPTY_PROFILE,
     ownerStatuses: [],
@@ -47,7 +54,6 @@ export default function App() {
   const [currentSlide, setCurrentSlide] = useState<1 | 2 | 3>(1);
 
   const [isConfirmed, setIsConfirmed] = useState(false);
-  const [isMatching, setIsMatching] = useState(false);
   const [matchError, setMatchError] = useState<string | null>(null);
   const [matchResult, setMatchResult] = useState<MatchGrantsApiResponse | null>(null);
 
@@ -58,54 +64,54 @@ export default function App() {
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  async function safeFetchJson<T>(url: string, options?: RequestInit): Promise<T> {
-    const response = await fetch(url, options);
-    const contentType = response.headers.get('content-type') || '';
-    if (!contentType.includes('application/json')) {
-      const text = await response.text();
-      if (text.trim().startsWith('<!doctype') || text.trim().startsWith('<html')) {
-        throw new Error('The backend server is starting up or temporarily unavailable. Please retry in a moment.');
-      }
-      throw new Error(`Server returned non-JSON response (${response.status}): ${text.slice(0, 120)}`);
-    }
-    const data = await response.json();
-    if (!response.ok) {
-      throw new Error(
-        (data && typeof data === 'object' && 'error' in data ? (data as { error?: string }).error : null) ||
-          `Request failed with status ${response.status}`
-      );
-    }
-    return data as T;
-  }
+  // Check on-device availability on page load & pre-warm
+  useEffect(() => {
+    checkLanguageModelAvailability().then(() => {
+      setEngineStatus(getCurrentEngineStatus());
+    });
+  }, []);
 
+  // 100% Local runtime loading of cached grants and SBA standards in the browser
   useEffect(() => {
     let cancelled = false;
 
-    // Load grants at runtime via fetch('/cached_grants.json') from the public folder
-    fetch('/cached_grants.json')
-      .then((res) => res.json())
-      .then((data) => {
+    Promise.all([
+      fetch('/cached_grants.json').then((res) => res.json()),
+      fetch('/assets/aistudio/sba_size_standards_1d23e747.json').then((res) => res.json()),
+    ])
+      .then(([grantsData, sbaData]) => {
         if (cancelled) return;
-        if (Array.isArray(data) && data.length > 0 && cachedGrants.length === 0) {
-          // Fallback client-side parse if needed
+        if (Array.isArray(grantsData)) {
+          setCachedGrants(grantsData);
+          const totalPassages = grantsData.reduce(
+            (sum: number, g: CachedGrant) => sum + (g.passages?.length || 0),
+            0
+          );
+          setCacheMetadata({
+            cachedNoticesCount: grantsData.length,
+            totalPassagesCount: totalPassages,
+            avgPassagesPerNotice: Number(
+              (totalPassages / Math.max(grantsData.length, 1)).toFixed(1)
+            ),
+            noticesWithDisqualifiers: grantsData.filter(
+              (g: CachedGrant) => (g.checklist?.disqualifiers?.length || 0) > 0
+            ).length,
+            noticesWithOwnerPreferences: grantsData.filter(
+              (g: CachedGrant) =>
+                (g.checklist?.owner_status_preferences?.length || 0) > 0
+            ).length,
+            cacheLoadedAt: new Date().toISOString(),
+            reParsedOnSearch: false,
+          });
+        }
+        if (sbaData) {
+          setSbaStandards(sbaData);
         }
       })
-      .catch(() => {
-        // Ignored; server API cache handles matching
+      .catch((err) => {
+        console.error('Failed to load local runtime dataset assets:', err);
       });
 
-    safeFetchJson<{ grants?: CachedGrant[]; sbaStandards?: SbaStandardsMap; metadata?: CacheMetadata }>(
-      '/api/grants/cache'
-    )
-      .then((data) => {
-        if (cancelled) return;
-        if (Array.isArray(data.grants)) setCachedGrants(data.grants);
-        if (data.sbaStandards) setSbaStandards(data.sbaStandards);
-        if (data.metadata) setCacheMetadata(data.metadata);
-      })
-      .catch(() => {
-        // Non-blocking: server still holds full cache for matching
-      });
     return () => {
       cancelled = true;
     };
@@ -123,6 +129,9 @@ export default function App() {
     setActivePresetId(preset.id);
     setAnalyzeError(null);
     setIsConfirmed(false);
+    prewarmBaseSession(preset.description).then(() => {
+      setEngineStatus(getCurrentEngineStatus());
+    });
   };
 
   const handleDescriptionChange = (value: string) => {
@@ -131,8 +140,14 @@ export default function App() {
     if (activePresetId) {
       setActivePresetId(null);
     }
+    if (value.trim().length > 4) {
+      prewarmBaseSession(value).then(() => {
+        setEngineStatus(getCurrentEngineStatus());
+      });
+    }
   };
 
+  // 100% Local client-side intake analysis & PII scrubbing
   const handleAnalyze = async () => {
     if (!description.trim() || isAnalyzing) return;
     setIsAnalyzing(true);
@@ -141,26 +156,21 @@ export default function App() {
     const clientRedaction = scrubPii(description);
     setLastRedaction(clientRedaction);
 
-    try {
-      const data = await safeFetchJson<AnalyzeBusinessApiResponse>(
-        '/api/analyze-business',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ description: clientRedaction.sanitizedText }),
-        }
-      );
+    // Instant local parse (under 10ms)
+    await new Promise((r) => setTimeout(r, 80));
 
-      if (!data.profile) {
+    try {
+      const result = analyzeBusinessDescription(clientRedaction.sanitizedText);
+      if (!result.profile) {
         throw new Error('Could not analyze business description.');
       }
 
-      setProfile(data.profile);
+      setProfile(result.profile);
       setLastExtractedProfile({
-        ...data.profile,
-        ownerStatuses: [...data.profile.ownerStatuses],
+        ...result.profile,
+        ownerStatuses: [...result.profile.ownerStatuses],
       });
-      setInferredFields(data.inferredFields ?? []);
+      setInferredFields(result.inferredFields ?? []);
       setHasAnalyzed(true);
       setIsConfirmed(false);
       setMatchResult(null);
@@ -177,9 +187,9 @@ export default function App() {
     }
   };
 
-  const handleConfirmAndMatch = async () => {
+  // Synchronous 0ms shortlisting over cached_grants.json
+  const handleConfirmAndMatch = () => {
     setIsConfirmed(true);
-    setIsMatching(true);
     setMatchError(null);
     setCurrentSlide(3);
 
@@ -190,15 +200,11 @@ export default function App() {
     };
 
     try {
-      const data = await safeFetchJson<MatchGrantsApiResponse>(
-        '/api/match-grants',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ profile: sanitizedProfile }),
-        }
+      const data = matchGrantsLocally(
+        cachedGrants,
+        sanitizedProfile,
+        sbaStandards
       );
-
       if (!data.matches || !data.filterStats) {
         throw new Error('Failed to match grants against profile.');
       }
@@ -210,8 +216,6 @@ export default function App() {
           ? err.message
           : 'Failed to match grants. Please try again.'
       );
-    } finally {
-      setIsMatching(false);
     }
   };
 
@@ -276,7 +280,6 @@ export default function App() {
     setAnalyzeError(null);
     setLastRedaction(null);
     setIsConfirmed(false);
-    setIsMatching(false);
     setMatchError(null);
     setMatchResult(null);
     setCurrentSlide(1);
@@ -302,7 +305,7 @@ export default function App() {
         onOpenScorecard={() => setIsScorecardOpen(true)}
         hasSessionData={hasSessionData}
         hasAnalyzed={hasAnalyzed}
-        hasShortlist={matchResult !== null || isMatching}
+        hasShortlist={matchResult !== null}
       />
 
       <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-10 sm:py-12">
@@ -311,10 +314,10 @@ export default function App() {
           {[
             { step: 1, label: 'Intake' },
             { step: 2, label: 'Profile', enabled: hasAnalyzed },
-            { step: 3, label: 'Shortlist', enabled: matchResult !== null || isMatching || isConfirmed },
+            { step: 3, label: 'Shortlist', enabled: matchResult !== null || isConfirmed },
           ].map((item) => {
             const active = currentSlide === item.step;
-            const unlocked = item.step === 1 || (item.step === 2 && hasAnalyzed) || (item.step === 3 && (matchResult !== null || isMatching || isConfirmed));
+            const unlocked = item.step === 1 || (item.step === 2 && hasAnalyzed) || (item.step === 3 && (matchResult !== null || isConfirmed));
             return (
               <button
                 key={item.step}
@@ -372,7 +375,6 @@ export default function App() {
               sbaStandards={sbaStandards}
               hasAnalyzed={hasAnalyzed}
               isConfirmed={isConfirmed}
-              isMatching={isMatching}
               hasUnsavedEdits={hasUnsavedEdits}
               onUpdateField={handleUpdateField}
               onToggleOwnerStatus={handleToggleOwnerStatus}
@@ -397,7 +399,6 @@ export default function App() {
             </div>
             <ShortlistSection
               result={matchResult}
-              isMatching={isMatching}
               matchError={matchError}
               onRetry={handleConfirmAndMatch}
               onOpenScorecard={() => setIsScorecardOpen(true)}

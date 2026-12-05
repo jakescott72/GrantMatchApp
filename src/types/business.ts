@@ -121,6 +121,9 @@ export interface SbaCheckSummary {
 }
 
 export interface HardFilterStats {
+  totalCorpus: number;
+  eligibleCount: number;
+  disqualifiedCount: number;
   totalCached: number;
   droppedDeadline: number;
   droppedState: number;
@@ -132,13 +135,16 @@ export interface HardFilterStats {
 
 export type EligibilityTier =
   | 'Likely Eligible'
-  | 'Possibly Eligible';
+  | 'Possibly Eligible'
+  | 'Not Eligible';
 
 export interface QuotedEvidence {
   passageId: string;
   quote: string;
   relevance: string;
 }
+
+export type ApplicantFitLevel = 'Strong Fit' | 'Moderate Fit' | 'Low Fit';
 
 export interface GrantMatchResult {
   grantId: string;
@@ -150,6 +156,10 @@ export interface GrantMatchResult {
   url: string;
   eligibilityTier: EligibilityTier;
   summaryReason: string;
+  competitiveness?: 'High' | 'Medium' | 'Low';
+  applicantFit: ApplicantFitLevel;
+  applicantFitReason: string;
+  entityWarningReason: string | null;
   disqualifyingRule: string | null;
   quotedEvidence: QuotedEvidence[];
   missingInfoQuestions: string[];

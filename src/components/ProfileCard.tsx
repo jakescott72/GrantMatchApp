@@ -29,7 +29,6 @@ interface ProfileCardProps {
   sbaStandards: SbaStandardsMap;
   hasAnalyzed: boolean;
   isConfirmed: boolean;
-  isMatching: boolean;
   hasUnsavedEdits: boolean;
   onUpdateField: <K extends keyof BusinessProfile>(
     field: K,
@@ -76,7 +75,6 @@ export function ProfileCard({
   sbaStandards,
   hasAnalyzed,
   isConfirmed,
-  isMatching,
   hasUnsavedEdits,
   onUpdateField,
   onToggleOwnerStatus,
@@ -209,8 +207,7 @@ export function ProfileCard({
           <button
             type="button"
             onClick={onEdit}
-            disabled={isMatching}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Edit Profile</span>
@@ -291,20 +288,10 @@ export function ProfileCard({
           <button
             type="button"
             onClick={onConfirmAndMatch}
-            disabled={isMatching}
-            className="inline-flex min-h-10 items-center gap-2 rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#142947] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 whitespace-nowrap cursor-pointer"
+            className="inline-flex min-h-10 items-center gap-2 rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#142947] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 whitespace-nowrap cursor-pointer"
           >
-            {isMatching ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                <span>Matching Grants...</span>
-              </>
-            ) : (
-              <>
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Re-run Grant Match</span>
-              </>
-            )}
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Re-run Grant Match</span>
           </button>
 
         </div>
@@ -587,20 +574,10 @@ export function ProfileCard({
         <button
           type="button"
           onClick={handleConfirmClick}
-          disabled={isMatching}
-          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#142947] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 whitespace-nowrap cursor-pointer"
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#142947] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 whitespace-nowrap cursor-pointer"
         >
-          {isMatching ? (
-            <>
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-              <span>Filtering &amp; Matching...</span>
-            </>
-          ) : (
-            <>
-              <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Confirm &amp; Match Grants</span>
-            </>
-          )}
+          <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Confirm &amp; Match Grants</span>
         </button>
 
         {hasUnsavedEdits && (
