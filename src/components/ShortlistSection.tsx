@@ -154,7 +154,7 @@ function ShortlistCard({ match }: { match: GrantMatchResult }) {
         {/* Award Ceiling */}
         <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3">
           <span className="block text-[11px] font-medium uppercase tracking-wider text-slate-500">Award Ceiling</span>
-          <span className="mt-1 block font-mono text-sm font-bold text-slate-900 tabular-nums">
+          <span className="mt-1 block font-numeric text-sm font-semibold tracking-tight text-slate-900 tabular-nums">
             {formatAwardCeiling(match.awardCeiling)}
           </span>
         </div>
@@ -163,7 +163,7 @@ function ShortlistCard({ match }: { match: GrantMatchResult }) {
         <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3">
           <span className="block text-[11px] font-medium uppercase tracking-wider text-slate-500">Application Deadline</span>
           <div className="mt-1 flex items-center gap-2">
-            <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+            <span className="font-numeric text-sm font-semibold tracking-tight text-slate-900 tabular-nums">
               {formatCloseDate(match.closeDate)}
             </span>
             <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${daysInfo.urgent ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-700'}`}>

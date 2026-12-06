@@ -98,6 +98,7 @@ export interface CachedGrant {
   award_ceiling: number | null;
   close_date: string | null;
   url: string;
+  assistance_listings?: Array<Record<string, unknown>>;
   applicant_types: GrantApplicantType[];
   checklist: GrantChecklist;
   passages: GrantPassage[];

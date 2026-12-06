@@ -24,6 +24,11 @@ import type { EngineStatus } from './utils/onDeviceAiEngine';
 import { analyzeBusinessDescription, EMPTY_PROFILE } from './utils/businessParser';
 import { matchGrantsLocally } from './utils/localGrantMatcher';
 import { scrubPii } from './utils/piiScrubber';
+import {
+  loadDailyDeltaFromStorage,
+  mergeAndDedupeGrants,
+  syncGrantsGovDeltaIfDue,
+} from './utils/grantsSync';
 
 interface CacheMetadata {
   cachedNoticesCount: number;
@@ -75,6 +80,29 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
 
+    const buildCacheMetadata = (grants: CachedGrant[]): CacheMetadata => {
+      const totalPassages = grants.reduce(
+        (sum: number, g: CachedGrant) => sum + (g.passages?.length || 0),
+        0
+      );
+      return {
+        cachedNoticesCount: grants.length,
+        totalPassagesCount: totalPassages,
+        avgPassagesPerNotice: Number(
+          (totalPassages / Math.max(grants.length, 1)).toFixed(1)
+        ),
+        noticesWithDisqualifiers: grants.filter(
+          (g: CachedGrant) => (g.checklist?.disqualifiers?.length || 0) > 0
+        ).length,
+        noticesWithOwnerPreferences: grants.filter(
+          (g: CachedGrant) =>
+            (g.checklist?.owner_status_preferences?.length || 0) > 0
+        ).length,
+        cacheLoadedAt: new Date().toISOString(),
+        reParsedOnSearch: false,
+      };
+    };
+
     Promise.all([
       fetch('/cached_grants.json').then((res) => res.json()),
       fetch('/assets/aistudio/sba_size_standards_1d23e747.json').then((res) => res.json()),
@@ -82,33 +110,29 @@ export default function App() {
       .then(([grantsData, sbaData]) => {
         if (cancelled) return;
         if (Array.isArray(grantsData)) {
-          setCachedGrants(
-            grantsData.map((g: CachedGrant) => ({
-              ...g,
-              displayTitle: g.displayTitle || g.title,
-              displayAgency: g.displayAgency || g.agency,
-            }))
+          const existingIds = new Set<string>(
+            grantsData.map((g: CachedGrant) => String(g.id))
           );
-          const totalPassages = grantsData.reduce(
-            (sum: number, g: CachedGrant) => sum + (g.passages?.length || 0),
-            0
-          );
-          setCacheMetadata({
-            cachedNoticesCount: grantsData.length,
-            totalPassagesCount: totalPassages,
-            avgPassagesPerNotice: Number(
-              (totalPassages / Math.max(grantsData.length, 1)).toFixed(1)
-            ),
-            noticesWithDisqualifiers: grantsData.filter(
-              (g: CachedGrant) => (g.checklist?.disqualifiers?.length || 0) > 0
-            ).length,
-            noticesWithOwnerPreferences: grantsData.filter(
-              (g: CachedGrant) =>
-                (g.checklist?.owner_status_preferences?.length || 0) > 0
-            ).length,
-            cacheLoadedAt: new Date().toISOString(),
-            reParsedOnSearch: false,
-          });
+          const storedDelta = loadDailyDeltaFromStorage();
+          for (const dg of storedDelta) {
+            existingIds.add(String(dg.id));
+          }
+
+          const mergedInitial = mergeAndDedupeGrants(grantsData, storedDelta);
+          setCachedGrants(mergedInitial);
+          setCacheMetadata(buildCacheMetadata(mergedInitial));
+
+          // Non-blocking 24-hour silent background sync against Grants.gov
+          syncGrantsGovDeltaIfDue(existingIds)
+            .then((newlySynced) => {
+              if (cancelled || newlySynced.length === 0) return;
+              const mergedUpdated = mergeAndDedupeGrants(mergedInitial, newlySynced);
+              setCachedGrants((prev) => mergeAndDedupeGrants(prev, newlySynced));
+              setCacheMetadata(buildCacheMetadata(mergedUpdated));
+            })
+            .catch(() => {
+              // Fail silently without disrupting bundled grants
+            });
         }
         if (sbaData) {
           setSbaStandards(sbaData);
