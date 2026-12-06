@@ -20,7 +20,7 @@ interface ShortlistSectionProps {
   onOpenScorecard: () => void;
 }
 
-type TierFilter = 'ALL' | 'Likely Eligible' | 'Possibly Eligible';
+type TierFilter = 'ALL' | EligibilityTier;
 
 function formatAwardCeiling(ceiling: number | null): string {
   if (ceiling === null || ceiling === undefined) return 'Not specified';
@@ -186,6 +186,24 @@ function ShortlistCard({ match }: { match: GrantMatchResult }) {
         </div>
       )}
 
+      {isDisqualified && (
+        <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-900">
+          <span className="font-semibold block mb-0.5">Disqualifying rule:</span>
+          <span>{match.disqualifyingRule}</span>
+        </div>
+      )}
+
+      {match.quotedEvidence.length > 0 && (
+        <div className="mt-3 text-xs text-slate-700">
+          <span className="font-semibold block mb-1 text-slate-900">From the notice:</span>
+          {match.quotedEvidence.map((e) => (
+            <blockquote key={e.passageId} className="mt-1 border-l-2 border-slate-300 pl-3">
+              &ldquo;{e.quote}&rdquo;
+            </blockquote>
+          ))}
+        </div>
+      )}
+
       {/* Footer Action: Grants.gov Link */}
       <div className="mt-5 flex items-center justify-end border-t border-slate-100 pt-4">
         <a
@@ -221,6 +239,7 @@ export function ShortlistSection({
       .length,
     'Possibly Eligible': matches.filter((m) => m.eligibilityTier === 'Possibly Eligible')
       .length,
+    'Not Eligible': matches.filter((m) => m.eligibilityTier === 'Not Eligible').length,
   };
 
   const visibleMatches =
@@ -278,7 +297,7 @@ export function ShortlistSection({
               className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1"
             >
               {(
-                ['ALL', 'Likely Eligible', 'Possibly Eligible'] as const
+                ['ALL', 'Likely Eligible', 'Possibly Eligible', 'Not Eligible'] as const
               ).map((tier) => {
                 const active = tierFilter === tier;
                 return (
