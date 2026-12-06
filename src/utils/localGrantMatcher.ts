@@ -393,158 +393,49 @@ const DYNAMIC_KEYWORD_STRIP_SET = new Set([
   'manufacturing', 'manufacturer', 'manufacturers', 'services', 'service', 'retail', 'wholesale', 'trade', 'commercial', 'industrial', 'other', 'all', 'except', 'including', 'miscellaneous', 'related', 'general', 'specialty', 'special', 'custom', 'products', 'product', 'goods', 'materials', 'equipment', 'machinery', 'systems', 'system', 'stores', 'shop', 'studio', 'studios', 'center', 'centers', 'facilities', 'operations', 'activities', 'management', 'consulting', 'support', 'solutions', 'technology', 'technologies', 'research', 'development', 'innovation', 'science', 'scientific', 'training', 'program', 'project'
 ]);
 
-export function computeApplicantFit(profile: BusinessProfile, grant: CachedGrant): {
+// Words that appear in almost any business description or notice and say nothing about the sector
+const GENERIC_WORDS = new Set([
+  'year', 'years', 'annual', 'annually', 'full', 'time', 'last', 'currently', 'based', 'revenue', 'generated', 'brought',
+  'employees', 'employ', 'staff', 'have', 'with', 'operate', 'operates', 'structured', 'domestic', 'regional', 'local',
+  'developing', 'supplying', 'sourcing', 'agencies', 'agency', 'federal', 'state', 'national', 'public', 'united', 'states',
+]);
+
+// A keyword found in more than this share of notices does not tell grants apart
+const MAX_NOTICE_SHARE = 0.1;
+
+function noticeText(grant: CachedGrant): string {
+  return [grant.title, ...(grant.checklist?.scoring_priorities || []), ...(grant.passages || []).map((p) => p.text)]
+    .join(' ')
+    .toLowerCase();
+}
+
+export function extractProfileKeywords(profile: BusinessProfile, grants: CachedGrant[]): string[] {
+  const words = [profile.naicsTitle || '', profile.businessSummary || '']
+    .join(' ')
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter((w) => w.length >= 4 && !GENERIC_WORDS.has(w) && !DYNAMIC_KEYWORD_STRIP_SET.has(w) && !BROAD_TECH_METHOD_NOUNS.has(w));
+  const texts = grants.map(noticeText);
+  return Array.from(new Set(words)).filter((word) => {
+    const regex = new RegExp(`\\b${word}\\b`);
+    const hits = texts.filter((t) => regex.test(t)).length;
+    return hits > 0 && hits <= texts.length * MAX_NOTICE_SHARE;
+  });
+}
+
+export function computeApplicantFit(keywords: string[], grant: CachedGrant): {
   applicantFit: 'Strong Fit' | 'Moderate Fit' | 'Low Fit';
   fitReason: string;
 } {
-  const naicsCode = profile.naicsCode || '';
-  const sector2 = naicsCode.slice(0, 2);
-  const profileDesc = [
-    profile.naicsTitle || '',
-    profile.businessSummary || ''
-  ].join(' ').toLowerCase();
+  const title = (grant.title || '').toLowerCase();
+  const body = noticeText(grant);
+  const inTitle = keywords.filter((k) => hasWholeWordMatch(title, k));
+  const inBody = keywords.filter((k) => hasWholeWordMatch(body, k));
+  const reason = `Notice mentions: ${inBody.join(', ')}`;
 
-  const agencyAndAlnText = [
-    grant.agency || '',
-    grant.displayAgency || '',
-    grant.opportunity_number || '',
-    grant.title || '',
-    grant.displayTitle || '',
-    Array.isArray((grant as any).assistance_listings) ? (grant as any).assistance_listings.join(' ') : '',
-    (grant as any).assistance_listing_title || '',
-    ...(grant.passages?.map(p => p.text) || [])
-  ].join(' ').toLowerCase();
-
-  // 1. Universal 2-Digit NAICS → Federal Agency / Assistance Listing (ALN) Domain Gate
-  // 93.xxx / NIH / CDC / FDA / HHS ("Biomedical", "Health", "Clinical")
-  const isHHS = agencyAndAlnText.includes('93.') || agencyAndAlnText.includes('nih') || agencyAndAlnText.includes('national institutes of health') || agencyAndAlnText.includes('cdc') || agencyAndAlnText.includes('centers for disease control') || agencyAndAlnText.includes('fda') || agencyAndAlnText.includes('food and drug administration') || agencyAndAlnText.includes('hhs') || agencyAndAlnText.includes('health and human services') || agencyAndAlnText.includes('biomedical') || agencyAndAlnText.includes('clinical') || agencyAndAlnText.includes('health');
-  if (isHHS) {
-    const hasBiomedNAICS = sector2 === '62' || naicsCode.startsWith('3254') || naicsCode.startsWith('3391') || naicsCode.startsWith('54171');
-    const hasHealthTerms = profileDesc.includes('health') || profileDesc.includes('medical') || profileDesc.includes('biomedical') || profileDesc.includes('biotech') || profileDesc.includes('clinical') || profileDesc.includes('therapeutic') || profileDesc.includes('pharma') || profileDesc.includes('diagnostic') || profileDesc.includes('genomic') || profileDesc.includes('hospital') || profileDesc.includes('physician');
-    if (!hasBiomedNAICS && !hasHealthTerms) {
-      return {
-        applicantFit: 'Low Fit',
-        fitReason: 'Agency requires biomedical, health, or clinical NAICS sector or health capabilities'
-      };
-    }
-  }
-
-  // 12.xxx / DOD / Army / Navy / Air Force / DARPA
-  const isDOD = agencyAndAlnText.includes('12.') || agencyAndAlnText.includes('dod') || agencyAndAlnText.includes('department of defense') || agencyAndAlnText.includes('army') || agencyAndAlnText.includes('navy') || agencyAndAlnText.includes('air force') || agencyAndAlnText.includes('darpa') || agencyAndAlnText.includes('defense');
-  if (isDOD) {
-    const hasDefenseNAICS = ['23', '31', '32', '33', '48', '49', '51', '54'].includes(sector2);
-    const hasDefenseTerms = profileDesc.includes('defense') || profileDesc.includes('military') || profileDesc.includes('engineering') || profileDesc.includes('aerospace') || profileDesc.includes('machining') || profileDesc.includes('hardware') || profileDesc.includes('logistics') || profileDesc.includes('tech') || profileDesc.includes('cyber') || profileDesc.includes('software') || profileDesc.includes('manufacturing') || profileDesc.includes('construction');
-    if (!hasDefenseNAICS && !hasDefenseTerms) {
-      return {
-        applicantFit: 'Low Fit',
-        fitReason: 'Agency requires manufacturing, tech, R&D, construction, logistics NAICS or defense/engineering capabilities'
-      };
-    }
-  }
-
-  // 47.xxx / NSF, 43.xxx / NASA, 81.xxx / DOE
-  const isNSFNASADOE = agencyAndAlnText.includes('47.') || agencyAndAlnText.includes('nsf') || agencyAndAlnText.includes('national science foundation') || agencyAndAlnText.includes('43.') || agencyAndAlnText.includes('nasa') || agencyAndAlnText.includes('national aeronautics') || agencyAndAlnText.includes('81.') || agencyAndAlnText.includes('department of energy') || agencyAndAlnText.includes('doe');
-  if (isNSFNASADOE) {
-    const hasStemNAICS = ['22', '31', '32', '33', '51', '54', '61'].includes(sector2);
-    const hasStemTerms = profileDesc.includes('research') || profileDesc.includes('science') || profileDesc.includes('scientific') || profileDesc.includes('r&d') || profileDesc.includes('energy') || profileDesc.includes('solar') || profileDesc.includes('physics') || profileDesc.includes('chemistry') || profileDesc.includes('biology') || profileDesc.includes('engineering') || profileDesc.includes('tech') || profileDesc.includes('education') || profileDesc.includes('stem') || profileDesc.includes('manufacturing');
-    if (!hasStemNAICS && !hasStemTerms) {
-      return {
-        applicantFit: 'Low Fit',
-        fitReason: 'Agency requires STEM, R&D, tech, manufacturing, energy, or education NAICS or scientific R&D capabilities'
-      };
-    }
-  }
-
-  // 10.xxx / USDA
-  const isUSDA = agencyAndAlnText.includes('10.') || agencyAndAlnText.includes('usda') || agencyAndAlnText.includes('department of agriculture') || agencyAndAlnText.includes('agricultural');
-  if (isUSDA) {
-    const hasAgNAICS = sector2 === '11' || naicsCode.startsWith('311') || naicsCode.startsWith('312') || sector2 === '722';
-    const hasAgTerms = profile.ownerStatuses.includes('Rural') || profileDesc.includes('rural') || profileDesc.includes('farm') || profileDesc.includes('agricultur') || profileDesc.includes('food') || profileDesc.includes('crop') || profileDesc.includes('forestry') || profileDesc.includes('bakery') || profileDesc.includes('baking') || profileDesc.includes('restaurant') || profileDesc.includes('bev');
-    if (!hasAgNAICS && !hasAgTerms) {
-      return {
-        applicantFit: 'Low Fit',
-        fitReason: 'USDA grants require agriculture, food, forestry, or rural sector/focus'
-      };
-    }
-  }
-
-  // 45.xxx / NEA / NEH
-  const isNEANEH = agencyAndAlnText.includes('45.') || agencyAndAlnText.includes('nea') || agencyAndAlnText.includes('neh') || agencyAndAlnText.includes('national endowment for the arts') || agencyAndAlnText.includes('national endowment for the humanities');
-  if (isNEANEH) {
-    const hasArtsNAICS = ['51', '61', '71'].includes(sector2) || naicsCode.startsWith('327110');
-    const hasArtsTerms = profileDesc.includes('art') || profileDesc.includes('culture') || profileDesc.includes('humanities') || profileDesc.includes('media') || profileDesc.includes('craft') || profileDesc.includes('design') || profileDesc.includes('museum') || profileDesc.includes('theater') || profileDesc.includes('music') || profileDesc.includes('literary');
-    if (!hasArtsNAICS && !hasArtsTerms) {
-      return {
-        applicantFit: 'Low Fit',
-        fitReason: 'NEA/NEH grants require arts, culture, media, humanities, or craft sector or cultural focus'
-      };
-    }
-  }
-
-  // 2. Sector-Agnostic Dynamic Keyword Extraction with -ing & Tech Noun Filters
-  const rawTokens = profileDesc.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/);
-  const candidateKeywords: string[] = [];
-  for (const token of rawTokens) {
-    const clean = token.trim();
-    if (clean.length >= 4 && !DYNAMIC_KEYWORD_STRIP_SET.has(clean)) {
-      if (BROAD_TECH_METHOD_NOUNS.has(clean)) {
-        continue;
-      }
-      if (clean.endsWith('ing') && !EXCEPTIONS_ENDING_IN_ING.has(clean)) {
-        continue;
-      }
-      candidateKeywords.push(clean);
-    }
-  }
-  const uniqueKeywords = Array.from(new Set(candidateKeywords));
-
-  const titleAndAlnText = [
-    grant.title || '',
-    grant.displayTitle || '',
-    (grant as any).assistance_listing_title || '',
-    Array.isArray((grant as any).assistance_listings) ? (grant as any).assistance_listings.join(' ') : ''
-  ].join(' ').toLowerCase();
-
-  const titleMatches: string[] = [];
-  for (const kw of uniqueKeywords) {
-    if (hasWholeWordMatch(titleAndAlnText, kw)) {
-      titleMatches.push(kw);
-    }
-  }
-
-  const prioritiesText = (grant.checklist?.scoring_priorities || []).join(' ').toLowerCase();
-  const priorityMatches: string[] = [];
-  for (const kw of uniqueKeywords) {
-    if (hasWholeWordMatch(prioritiesText, kw)) {
-      priorityMatches.push(kw);
-    }
-  }
-
-  const allMatchedWords = Array.from(new Set([...titleMatches, ...priorityMatches]));
-  const reason = allMatchedWords.length > 0 ? `Title: ${allMatchedWords.join(', ')}` : 'Agency domain gate passed';
-
-  // 3. Multi-Keyword Corroboration Thresholds
-  let applicantFit: 'Strong Fit' | 'Moderate Fit' | 'Low Fit' = 'Low Fit';
-
-  if (titleMatches.length >= 2 || (titleMatches.length >= 1 && priorityMatches.length >= 2)) {
-    applicantFit = 'Strong Fit';
-  } else if ((titleMatches.length === 1 && priorityMatches.length < 2) || (titleMatches.length === 0 && priorityMatches.length >= 3)) {
-    applicantFit = 'Moderate Fit';
-  } else {
-    applicantFit = 'Low Fit';
-  }
-
-  if (applicantFit === 'Low Fit') {
-    return {
-      applicantFit: 'Low Fit',
-      fitReason: 'Insufficient distinct keyword corroboration in title or scoring priorities'
-    };
-  }
-
-  return {
-    applicantFit,
-    fitReason: reason
-  };
+  if (inTitle.length >= 1 && inBody.length >= 2) return { applicantFit: 'Strong Fit', fitReason: reason };
+  if (inTitle.length >= 1 || inBody.length >= 2) return { applicantFit: 'Moderate Fit', fitReason: reason };
+  return { applicantFit: 'Low Fit', fitReason: 'Too few sector keywords found in this notice' };
 }
 
 type SbFocusType = 'SBIR / STTR Set-Aside' | 'Small Business Dedicated' | 'Open to Small Business (Broad)';
@@ -630,9 +521,10 @@ export function matchGrantsLocally(
   const disqualifiedCount = totalCorpus - eligibleCount;
 
   // Stage 2 — Applicant Fit Scoring (Second Pass on Eligible Grants Only)
+  const keywords = extractProfileKeywords(profile, grants);
   const scoredEligible = eligibleItems.map((item) => {
     const grant = item.grant;
-    const fitEval = computeApplicantFit(profile, grant);
+    const fitEval = computeApplicantFit(keywords, grant);
     const sbFocus = classifySbFocus(grant);
     const analysis = runSmartLocalFallback(grant, profile);
     const hasOwnerPref = (grant.checklist?.owner_status_preferences || []).length > 0 && profile.ownerStatuses.length > 0;
@@ -685,7 +577,7 @@ export function matchGrantsLocally(
     return {
       grantId: grant.id,
       title: grant.title || grant.displayTitle,
-      agency: grant.displayAgency,
+      agency: grant.displayAgency || grant.agency,
       opportunityNumber: grant.opportunity_number,
       awardCeiling: grant.award_ceiling,
       closeDate: grant.close_date,
@@ -704,6 +596,39 @@ export function matchGrantsLocally(
     };
   });
 
+  // Show one hard-filtered notice so the owner can see the rule that excluded it.
+  // Prefer a sector-relevant one that is still open.
+  const excluded = grants
+    .map((grant) => ({ grant, result: evaluateEligibility(profile, grant, sbaCheck) }))
+    .filter((x) => x.result.eligibilityTier === 'Not Eligible');
+  const open = excluded.filter((x) => !(x.result.disqualifyingReason || '').includes('deadline'));
+  const example =
+    open.find((x) => computeApplicantFit(keywords, x.grant).applicantFit !== 'Low Fit') || open[0] || excluded[0];
+  if (example) {
+    const { grant, result } = example;
+    const analysis = runSmartLocalFallback(grant, profile);
+    matches.push({
+      grantId: grant.id,
+      title: grant.title,
+      agency: grant.displayAgency || grant.agency,
+      opportunityNumber: grant.opportunity_number,
+      awardCeiling: grant.award_ceiling,
+      closeDate: grant.close_date,
+      url: grant.url,
+      eligibilityTier: 'Not Eligible',
+      summaryReason: analysis.fitSummary,
+      applicantFit: 'Low Fit',
+      applicantFitReason: 'Excluded by an eligibility rule',
+      entityWarningReason: null,
+      disqualifyingRule: result.disqualifyingReason,
+      quotedEvidence: [],
+      missingInfoQuestions: [],
+      matchedPreferences: [],
+      checklist: grant.checklist,
+      passages: grant.passages,
+    });
+  }
+
   return {
     filterStats: {
       totalCorpus,
@@ -714,7 +639,7 @@ export function matchGrantsLocally(
       droppedState,
       droppedEntityOrSize,
       survivingBeforeCap: eligibleCount,
-      sentToAiCount: matches.length,
+      sentToAiCount: 0,
       sbaCheck,
     },
     matches,

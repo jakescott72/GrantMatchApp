@@ -82,7 +82,13 @@ export default function App() {
       .then(([grantsData, sbaData]) => {
         if (cancelled) return;
         if (Array.isArray(grantsData)) {
-          setCachedGrants(grantsData);
+          setCachedGrants(
+            grantsData.map((g: CachedGrant) => ({
+              ...g,
+              displayTitle: g.displayTitle || g.title,
+              displayAgency: g.displayAgency || g.agency,
+            }))
+          );
           const totalPassages = grantsData.reduce(
             (sum: number, g: CachedGrant) => sum + (g.passages?.length || 0),
             0

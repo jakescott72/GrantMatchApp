@@ -245,6 +245,10 @@ export function ScorecardModal({
         <div className="flex-1 overflow-y-auto px-6 py-6">
           {activeTab === 'scorecard' ? (
             <div className="space-y-6">
+              <p role="note" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                Placeholder figures: the accuracy numbers below have not yet been verified by a team audit.
+              </p>
+
               {/* Headline KPI Strip */}
               <div className="grid grid-cols-2 gap-6 border-b border-slate-200 pb-6 sm:grid-cols-4">
                 <div>
