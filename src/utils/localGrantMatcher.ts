@@ -377,11 +377,43 @@ function hasWholeWordMatch(text: string, keyword: string): boolean {
 }
 
 const EXCEPTIONS_ENDING_IN_ING = new Set([
-  "baking", "catering", "welding", "roofing", "plumbing", "trucking", "shipping", "mining", "farming", "logging", "printing", "packaging", "machining"
+  "baking", "catering", "welding", "roofing", "plumbing", "trucking", "shipping", "mining", "farming", "logging", "printing", "packaging", "machining", "engineering"
 ]);
 
 const BROAD_TECH_METHOD_NOUNS = new Set([
   "computer", "computers", "computing", "software", "hardware", "digital", "online", "web", "website", "app", "apps", "application", "applications", "platform", "platforms", "data", "database", "information", "network", "networks", "model", "models", "modeling", "method", "methods", "methodology", "tool", "tools", "approach", "approaches", "device", "devices", "process", "processes", "analysis", "assessment", "based", "novel", "new", "advanced", "innovative"
+]);
+
+const GEOGRAPHIC_AND_LOCATION_TOKENS = new Set([
+  // All 50 U.S. state names + DC / PR (including multi-word components)
+  'alabama', 'alaska', 'arizona', 'arkansas', 'california', 'colorado', 'connecticut', 'delaware',
+  'florida', 'georgia', 'hawaii', 'idaho', 'illinois', 'indiana', 'iowa', 'kansas', 'kentucky',
+  'louisiana', 'maine', 'maryland', 'massachusetts', 'michigan', 'minnesota', 'mississippi',
+  'missouri', 'montana', 'nebraska', 'nevada', 'hampshire', 'jersey', 'mexico', 'york',
+  'carolina', 'dakota', 'ohio', 'oklahoma', 'oregon', 'pennsylvania', 'rhode', 'island',
+  'tennessee', 'texas', 'utah', 'vermont', 'virginia', 'washington', 'wisconsin', 'wyoming',
+  'district', 'columbia', 'puerto', 'rico', 'new', 'north', 'south', 'west',
+  // U.S. state & territory abbreviations
+  'al', 'ak', 'az', 'ar', 'ca', 'co', 'ct', 'de', 'dc', 'fl', 'ga', 'hi', 'id', 'il', 'in', 'ia',
+  'ks', 'ky', 'la', 'me', 'md', 'ma', 'mi', 'mn', 'ms', 'mo', 'mt', 'ne', 'nv', 'nh', 'nj', 'nm',
+  'ny', 'nc', 'nd', 'oh', 'ok', 'or', 'pa', 'pr', 'ri', 'sc', 'sd', 'tn', 'tx', 'ut', 'vt', 'va',
+  'wa', 'wv', 'wi', 'wy',
+  // Common cities & location descriptors
+  'city', 'town', 'county', 'portland', 'seattle', 'austin', 'houston', 'dallas', 'miami',
+  'chicago', 'boston', 'atlanta', 'denver', 'phoenix', 'detroit', 'angeles', 'francisco',
+  'diego', 'jose', 'antonio', 'philadelphia', 'orleans', 'charlotte', 'raleigh', 'nashville',
+  'columbus', 'cleveland', 'cincinnati', 'pittsburgh', 'baltimore', 'richmond', 'sacramento',
+  'oakland', 'minneapolis', 'brooklyn', 'manhattan', 'arlington', 'fairfax', 'alexandria',
+  'based', 'located', 'headquartered', 'state', 'local', 'regional', 'national', 'american',
+  'united', 'states', 'metro', 'metropolitan', 'urban', 'rural', 'area', 'region', 'coast',
+  'coastal', 'midwest', 'northeast', 'southeast', 'southwest', 'northwest',
+]);
+
+const GENERIC_CROSS_SECTOR_NOUNS = new Set([
+  'safety', 'security', 'quality', 'supply', 'chain', 'production', 'control', 'testing',
+  'inspection', 'design', 'integration', 'infrastructure', 'logistics', 'distribution',
+  'parts', 'components', 'vehicle', 'vehicles',
+  'machine', 'machines', 'learning', 'artificial', 'intelligence', 'smart', 'automated', 'automation',
 ]);
 
 const DYNAMIC_KEYWORD_STRIP_SET = new Set([
@@ -390,7 +422,7 @@ const DYNAMIC_KEYWORD_STRIP_SET = new Set([
   // demographic & entity terms
   'women', 'woman', 'minority', 'veteran', 'sdvosb', 'hubzone', 'wosb', 'mbe', 'small', 'business', 'businesses', 'company', 'enterprise', 'firm', 'llc', 'inc', 'corp', 'corporation', 'owner', 'owned',
   // universal NAICS structural boilerplate
-  'manufacturing', 'manufacturer', 'manufacturers', 'services', 'service', 'retail', 'wholesale', 'trade', 'commercial', 'industrial', 'other', 'all', 'except', 'including', 'miscellaneous', 'related', 'general', 'specialty', 'special', 'custom', 'products', 'product', 'goods', 'materials', 'equipment', 'machinery', 'systems', 'system', 'stores', 'shop', 'studio', 'studios', 'center', 'centers', 'facilities', 'operations', 'activities', 'management', 'consulting', 'support', 'solutions', 'technology', 'technologies', 'research', 'development', 'innovation', 'science', 'scientific', 'training', 'program', 'project'
+  'manufacturing', 'manufacturer', 'manufacturers', 'services', 'service', 'retail', 'wholesale', 'trade', 'commercial', 'industrial', 'other', 'all', 'except', 'including', 'miscellaneous', 'related', 'general', 'specialty', 'special', 'custom', 'products', 'product', 'goods', 'materials', 'equipment', 'systems', 'system', 'stores', 'shop', 'studio', 'studios', 'center', 'centers', 'facilities', 'operations', 'activities', 'management', 'consulting', 'support', 'solutions', 'technology', 'technologies', 'research', 'development', 'innovation', 'science', 'scientific', 'training', 'program', 'project'
 ]);
 
 // Words that appear in almost any business description or notice and say nothing about the sector
@@ -403,6 +435,18 @@ const GENERIC_WORDS = new Set([
 // A keyword found in more than this share of notices does not tell grants apart
 const MAX_NOTICE_SHARE = 0.1;
 
+function isSubstantiveFitKeyword(word: string): boolean {
+  const w = word.toLowerCase().trim();
+  if (w.length < 4) return false;
+  if (w.endsWith('ing') && !EXCEPTIONS_ENDING_IN_ING.has(w)) return false;
+  if (GENERIC_WORDS.has(w)) return false;
+  if (DYNAMIC_KEYWORD_STRIP_SET.has(w)) return false;
+  if (BROAD_TECH_METHOD_NOUNS.has(w)) return false;
+  if (GEOGRAPHIC_AND_LOCATION_TOKENS.has(w)) return false;
+  if (GENERIC_CROSS_SECTOR_NOUNS.has(w)) return false;
+  return true;
+}
+
 function noticeText(grant: CachedGrant): string {
   return [grant.title, ...(grant.checklist?.scoring_priorities || []), ...(grant.passages || []).map((p) => p.text)]
     .join(' ')
@@ -414,7 +458,7 @@ export function extractProfileKeywords(profile: BusinessProfile, grants: CachedG
     .join(' ')
     .toLowerCase()
     .split(/[^a-z]+/)
-    .filter((w) => w.length >= 4 && !GENERIC_WORDS.has(w) && !DYNAMIC_KEYWORD_STRIP_SET.has(w) && !BROAD_TECH_METHOD_NOUNS.has(w));
+    .filter(isSubstantiveFitKeyword);
   const texts = grants.map(noticeText);
   return Array.from(new Set(words)).filter((word) => {
     const regex = new RegExp(`\\b${word}\\b`);
@@ -423,18 +467,244 @@ export function extractProfileKeywords(profile: BusinessProfile, grants: CachedG
   });
 }
 
-export function computeApplicantFit(keywords: string[], grant: CachedGrant): {
+function extractAssistanceListingInfo(grant: CachedGrant): {
+  alnCodes: string[];
+  alnTitles: string;
+} {
+  const listings: unknown[] | undefined = grant.assistance_listings;
+  if (!Array.isArray(listings) || listings.length === 0) {
+    return { alnCodes: [], alnTitles: '' };
+  }
+  const codes: string[] = [];
+  const titles: string[] = [];
+  for (const item of listings) {
+    if (typeof item === 'string') {
+      const m = item.match(/\b\d{2}\.\d{2,3}\b/);
+      if (m) codes.push(m[0]);
+      titles.push(item.toLowerCase());
+    } else if (item && typeof item === 'object') {
+      const rec = item as Record<string, unknown>;
+      const rawCode = rec.cfdaNumber ?? rec.cfda_number ?? rec.number ?? rec.aln ?? rec.code;
+      if (rawCode != null) codes.push(String(rawCode).trim());
+      const rawTitle = rec.programTitle ?? rec.program_title ?? rec.title ?? rec.name;
+      if (rawTitle != null) titles.push(String(rawTitle).toLowerCase());
+    }
+  }
+  return { alnCodes: codes, alnTitles: titles.join(' ') };
+}
+
+function isDirectPrimarySponsor(
+  naicsCode: string,
+  sector2: string,
+  sector3: string,
+  grant: CachedGrant,
+  alnCodes: string[],
+  agencyText: string
+): boolean {
+  const hasAlnPrefix = (prefix: string) => alnCodes.some((c) => c.startsWith(`${prefix}.`));
+  const opp = (grant.opportunity_number || '').toLowerCase();
+
+  // Aerospace / Defense (3364 / 5417 excluding 541714 / 3327 / 3345 / 5413) <-> NASA (43.xxx) or DOD (12.xxx)
+  const isAerospaceDefenseNaics =
+    naicsCode.startsWith('3364') ||
+    (naicsCode.startsWith('5417') && !naicsCode.startsWith('541714')) ||
+    naicsCode.startsWith('3327') ||
+    naicsCode.startsWith('3345') ||
+    naicsCode.startsWith('5413');
+  if (
+    isAerospaceDefenseNaics &&
+    (hasAlnPrefix('43') ||
+      hasAlnPrefix('12') ||
+      /\b(nasa|national aeronautics|dod|department of defense|darpa|army|navy|air force|space force|devcom)\b/i.test(agencyText) ||
+      /^(nnh|w911|fa\d|hr0011|hq0034)/i.test(opp))
+  ) {
+    return true;
+  }
+
+  // Agriculture / Food (11 / 311 / 312) <-> USDA (10.xxx)
+  if (
+    (sector2 === '11' || sector3 === '311' || sector3 === '312') &&
+    (hasAlnPrefix('10') ||
+      /\b(usda|nifa|food & nutrition service|food and nutrition service|agricultural research service)\b/i.test(agencyText) ||
+      opp.includes('usda') ||
+      opp.includes('nifa'))
+  ) {
+    return true;
+  }
+
+  // Biotech / Healthcare (62 / 3254 / 54171) <-> NIH / HHS (93.xxx)
+  if (
+    (sector2 === '62' || naicsCode.startsWith('3254') || naicsCode.startsWith('54171')) &&
+    (hasAlnPrefix('93') ||
+      /\b(nih|national institutes of health|cdc|fda|hhs|health and human services)\b/i.test(agencyText) ||
+      /^(pa|par|rfa)-\d{2}-\d+/i.test(opp))
+  ) {
+    return true;
+  }
+
+  // Energy / CleanTech (22 / 335) <-> DOE (81.xxx)
+  if (
+    (sector2 === '22' || sector3 === '335') &&
+    (hasAlnPrefix('81') ||
+      /\b(doe|department of energy)\b/i.test(agencyText) ||
+      opp.startsWith('de-foa'))
+  ) {
+    return true;
+  }
+
+  // Small Business Growth <-> SBA (59.xxx)
+  if (
+    naicsCode.length > 0 &&
+    (hasAlnPrefix('59') || /\b(sba|small business administration)\b/i.test(agencyText))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export function computeApplicantFit(
+  keywords: string[],
+  grant: CachedGrant,
+  profile?: BusinessProfile
+): {
   applicantFit: 'Strong Fit' | 'Moderate Fit' | 'Low Fit';
   fitReason: string;
 } {
-  const title = (grant.title || '').toLowerCase();
-  const body = noticeText(grant);
-  const inTitle = keywords.filter((k) => hasWholeWordMatch(title, k));
-  const inBody = keywords.filter((k) => hasWholeWordMatch(body, k));
-  const reason = `Notice mentions: ${inBody.join(', ')}`;
+  const titleText = [grant.title || '', grant.displayTitle || ''].join(' ').toLowerCase();
+  const agencyText = [grant.agency || '', grant.displayAgency || '', grant.opportunity_number || '']
+    .join(' ')
+    .toLowerCase();
+  const { alnCodes, alnTitles } = extractAssistanceListingInfo(grant);
+  const titleAndAln = [titleText, alnTitles].join(' ').trim();
+  const hasAlnPrefix = (prefix: string) => alnCodes.some((c) => c.startsWith(`${prefix}.`));
+  const opp = (grant.opportunity_number || '').toLowerCase();
 
-  if (inTitle.length >= 1 && inBody.length >= 2) return { applicantFit: 'Strong Fit', fitReason: reason };
-  if (inTitle.length >= 1 || inBody.length >= 2) return { applicantFit: 'Moderate Fit', fitReason: reason };
+  // 1. Bidirectional NAICS-to-Domain Gate
+  if (profile) {
+    const naicsCode = (profile.naicsCode || '').trim();
+    const sector2 = naicsCode.slice(0, 2);
+    const sector3 = naicsCode.slice(0, 3);
+    const userDesc = [profile.businessSummary || '', profile.naicsTitle || ''].join(' ').toLowerCase();
+
+    // Gate A: Agriculture / Food / Nutrition
+    const isAgFoodGrant =
+      hasAlnPrefix('10') ||
+      /\b(usda|nifa|food & nutrition service|food and nutrition service|agricultural research service|natural resources conservation service|farm service agency)\b/i.test(agencyText) ||
+      opp.includes('usda') ||
+      opp.includes('nifa') ||
+      /\b(food|agriculture|agricultural|crop|crops|livestock|dairy|aquaculture|forestry|nutrition)\b/i.test(titleText);
+
+    if (isAgFoodGrant) {
+      const agAllowed =
+        sector2 === '11' ||
+        sector3 === '311' ||
+        sector3 === '312' ||
+        sector3 === '722' ||
+        /\b(food|foods|agriculture|agricultural|farm|farming|farmer|crop|crops|livestock|dairy|bakery|baking|culinary|restaurant|beverage|nutrition|agribusiness|aquaculture|forestry|grain|pastry|bread)\b/i.test(userDesc);
+      if (!agAllowed) {
+        return {
+          applicantFit: 'Low Fit',
+          fitReason: 'Domain mismatch: Agriculture/Food grant requires agriculture, food, or nutrition sector alignment.',
+        };
+      }
+    }
+
+    // Gate B: Biomedical / Clinical Health
+    const isBioHealthGrant =
+      hasAlnPrefix('93') ||
+      /\b(nih|cdc|fda|hhs|national institutes of health|centers for disease control|food and drug administration|health and human services|hrsa|samhsa|ahrq)\b/i.test(agencyText) ||
+      /^(pa|par|rfa)-\d{2}-\d+/i.test(opp) ||
+      /\b(biomedical|clinical|disease|diseases|patient|patients|medical)\b/i.test(titleAndAln);
+
+    if (isBioHealthGrant) {
+      const bioAllowed =
+        sector2 === '62' ||
+        sector3 === '325' ||
+        sector3 === '339' ||
+        sector3 === '541' ||
+        /\b(medical|biotech|biotechnology|biomedical|clinical|health|healthcare|pharma|pharmaceutical|therapeutic|therapeutics|diagnostic|diagnostics|genomic|genomics|disease|patient|patients|physician|hospital|life sciences)\b/i.test(userDesc);
+      if (!bioAllowed) {
+        return {
+          applicantFit: 'Low Fit',
+          fitReason: 'Domain mismatch: Biomedical/Health grant requires healthcare, life sciences, or R&D sector alignment.',
+        };
+      }
+    }
+
+    // Gate C: Aerospace / Space / Defense / Basic STEM
+    const isStemDefenseGrant =
+      hasAlnPrefix('43') ||
+      hasAlnPrefix('12') ||
+      hasAlnPrefix('47') ||
+      hasAlnPrefix('81') ||
+      /\b(nasa|national aeronautics and space|dod|department of defense|darpa|army|navy|air force|space force|defense security|devcom|national science foundation|nsf|department of energy|doe)\b/i.test(agencyText) ||
+      /^(nnh|w911|fa\d|hr0011|hq0034|de-foa|nsf-)/i.test(opp);
+
+    if (isStemDefenseGrant) {
+      const stemAllowed =
+        ['22', '31', '32', '33', '48', '49', '51', '54', '61'].includes(sector2) ||
+        /\b(engineering|engineer|scientific|science|aerospace|space|satellite|orbital|propulsion|defense|aviation|robotics|materials|physics|chemistry|software|cybersecurity|computing|energy|solar|battery|hardware|machining|fabrication|manufacturing|technical|r&d|research and development)\b/i.test(userDesc);
+      if (!stemAllowed) {
+        return {
+          applicantFit: 'Low Fit',
+          fitReason: 'Domain mismatch: Aerospace/Defense/STEM grant requires manufacturing, STEM, R&D, energy, or education alignment.',
+        };
+      }
+    }
+
+    // Gate D: Arts / Humanities / Culture
+    const isArtsGrant =
+      hasAlnPrefix('45') ||
+      /\b(nea|neh|national endowment for the arts|national endowment for the humanities|institute of museum and library services|imls)\b/i.test(agencyText);
+
+    if (isArtsGrant) {
+      const artsAllowed =
+        sector2 === '51' ||
+        sector2 === '61' ||
+        sector2 === '71' ||
+        naicsCode === '327110' ||
+        /\b(art|arts|artistic|humanities|culture|cultural|museum|library|theater|theatre|music|film|literature|heritage|historic|pottery|ceramics)\b/i.test(userDesc);
+      if (!artsAllowed) {
+        return {
+          applicantFit: 'Low Fit',
+          fitReason: 'Domain mismatch: Arts/Humanities grant requires arts, culture, media, or education sector alignment.',
+        };
+      }
+    }
+  }
+
+  // 2. Substantive Domain Keyword Matching (with geographic & generic nouns stripped)
+  const substantiveKeywords = Array.from(new Set(keywords.map((k) => k.toLowerCase().trim()).filter(isSubstantiveFitKeyword)));
+  const prioritiesAndPassages = [
+    ...(grant.checklist?.scoring_priorities || []),
+    ...(grant.passages || []).map((p) => p.text),
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  const titleMatches = substantiveKeywords.filter((k) => hasWholeWordMatch(titleAndAln, k));
+  const priorityMatches = substantiveKeywords.filter((k) => hasWholeWordMatch(prioritiesAndPassages, k));
+  const combinedMatches = Array.from(new Set([...titleMatches, ...priorityMatches]));
+  const reason = `Notice mentions: ${combinedMatches.join(', ')}`;
+
+  const naicsCode = (profile?.naicsCode || '').trim();
+  const sector2 = naicsCode.slice(0, 2);
+  const sector3 = naicsCode.slice(0, 3);
+  const primarySponsor = profile
+    ? isDirectPrimarySponsor(naicsCode, sector2, sector3, grant, alnCodes, agencyText)
+    : false;
+
+  // 3. Direct Core-Domain / Agency-Aligned Fit Tiering
+  if (titleMatches.length >= 2) {
+    return { applicantFit: 'Strong Fit', fitReason: reason };
+  }
+  if (titleMatches.length >= 1 && (priorityMatches.length >= 2 || primarySponsor)) {
+    return { applicantFit: 'Strong Fit', fitReason: reason };
+  }
+  if (titleMatches.length === 1 || priorityMatches.length >= 2) {
+    return { applicantFit: 'Moderate Fit', fitReason: reason };
+  }
   return { applicantFit: 'Low Fit', fitReason: 'Too few sector keywords found in this notice' };
 }
 
@@ -524,7 +794,7 @@ export function matchGrantsLocally(
   const keywords = extractProfileKeywords(profile, grants);
   const scoredEligible = eligibleItems.map((item) => {
     const grant = item.grant;
-    const fitEval = computeApplicantFit(keywords, grant);
+    const fitEval = computeApplicantFit(keywords, grant, profile);
     const sbFocus = classifySbFocus(grant);
     const analysis = runSmartLocalFallback(grant, profile);
     const hasOwnerPref = (grant.checklist?.owner_status_preferences || []).length > 0 && profile.ownerStatuses.length > 0;
@@ -603,7 +873,7 @@ export function matchGrantsLocally(
     .filter((x) => x.result.eligibilityTier === 'Not Eligible');
   const open = excluded.filter((x) => !(x.result.disqualifyingReason || '').includes('deadline'));
   const example =
-    open.find((x) => computeApplicantFit(keywords, x.grant).applicantFit !== 'Low Fit') || open[0] || excluded[0];
+    open.find((x) => computeApplicantFit(keywords, x.grant, profile).applicantFit !== 'Low Fit') || open[0] || excluded[0];
   if (example) {
     const { grant, result } = example;
     const analysis = runSmartLocalFallback(grant, profile);
