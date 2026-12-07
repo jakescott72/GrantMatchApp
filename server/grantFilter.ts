@@ -85,13 +85,51 @@ function parseCloseDateMs(closeDate: string | null): number | null {
   return Number.isNaN(timestamp) ? null : timestamp;
 }
 
+
+// Grants.gov often lists "Others (see text field...)" or "Unrestricted ... subject to clarification",
+// or leaves entity_types empty. In those cases the real applicant rules live in the notice text.
+export function needsEntityVerification(grant: CachedGrant): boolean {
+  if (grant.checklist.entity_types.length === 0) return true;
+  return (grant.applicant_types || []).some((a) =>
+    /^others\b|subject to any clarification/i.test(a.description || '')
+  );
+}
+
+// Detects notices whose own "eligible applicants" passage lists only public bodies
+// (states, tribes, municipalities, districts) and never mentions businesses.
+export function restrictedToPublicEntities(grant: CachedGrant): boolean {
+  const publicTerms =
+    /\b((?<!united )states?|tribes?|tribal|municipalit\w*|irrigation district\w*|water district\w*|counties|county|local government\w*|public agenc\w*|state agenc\w*)\b/i;
+  const businessTerms =
+    /\b(small business\w*|for-?profit\w*|private compan\w*|commercial|corporations?|llc|businesses|industry|private entit\w*)\b/i;
+
+  for (const p of grant.passages || []) {
+    const m = p.text.match(
+      /(applicants? eligible|eligible (applicants?|entities)|eligible to receive (an award|funding))/i
+    );
+    if (!m || m.index === undefined) continue;
+    let window = p.text.slice(m.index, m.index + 500);
+    const cut = window.search(/ineligible/i);
+    if (cut > 0) window = window.slice(0, cut);
+    if (publicTerms.test(window) && !businessTerms.test(window)) return true;
+  }
+  return false;
+}
+
 function isEntityEligible(
   profile: BusinessProfile,
   grant: CachedGrant,
   qualifiesSmallBusiness: boolean
 ): boolean {
   const allowed = grant.checklist.entity_types.map((e) => e.toLowerCase());
-  if (allowed.length === 0) return true;
+
+  // No structured applicant types: read the notice text. If it limits applicants to public bodies
+  // (e.g. Reclamation WaterSMART / Title XVI), a business cannot apply.
+  if (allowed.length === 0) {
+    return !(
+      profile.entityType !== '501(c)(3) Nonprofit' && restrictedToPublicEntities(grant)
+    );
+  }
 
   // Informational notices are not funding opportunities
   if (allowed.every((e) => e.includes('informational notice'))) {
@@ -198,7 +236,9 @@ export function filterGrantsForProfile(
         grant,
         reason: !sbaCheck.qualifiesSmallBusiness
           ? sbaCheck.exceededReason || 'Exceeds SBA small business size standard.'
-          : `Entity type "${profile.entityType}" is not in eligible applicant list (${grant.checklist.entity_types.slice(0, 4).join(', ')}).`,
+          : grant.checklist.entity_types.length === 0
+            ? `Notice text limits eligible applicants to public bodies (states, tribes, municipalities); "${profile.entityType}" is not listed.`
+            : `Entity type "${profile.entityType}" is not in eligible applicant list (${grant.checklist.entity_types.slice(0, 4).join(', ')}).`,
       });
       continue;
     }

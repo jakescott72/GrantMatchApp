@@ -15,7 +15,7 @@ import {
   formatGeminiError,
   generateStructuredContent,
 } from './server/geminiClient.ts';
-import { filterGrantsForProfile } from './server/grantFilter.ts';
+import { filterGrantsForProfile, needsEntityVerification } from './server/grantFilter.ts';
 import { scrubPii } from './src/utils/piiScrubber.ts';
 import type {
   BusinessProfile,
@@ -375,6 +375,7 @@ async function startServer() {
               '2. Be strictly honest and conservative about federal program scope: if a notice is open to Small Businesses on paper but requires an academic clinical trial, intramural NIH postdoc status, existing NIH grant transfer, or a specific unrelated domain/credential, classify it accurately as "Possibly Eligible" or exclude it entirely.',
               '3. For every grant, cite 1 to 2 quotedEvidence items referencing the exact passageId (e.g. "p1", "p14") and copying the exact verbatim sentence from that grant\'s passages array. Never invent quotes or cite passages from another grant.',
               '4. For every grant, provide 2 to 3 concrete missingInfoQuestions the small business owner should ask the granting agency or verify before applying.',
+              '4b. If a notice\'s passages limit eligible applicants to states, tribes, municipalities, districts, universities or other public bodies, do NOT mark it "Likely Eligible" for a private business; use "Possibly Eligible" only if the passages leave room for businesses, otherwise exclude it.',
               '5. Sort output by tier: "Likely Eligible" first, then "Possibly Eligible".',
               '6. For summaryReason, provide a concise 1-sentence summary of the core funding objective (never repeat the grant title).',
             ].join('\n'),
@@ -457,11 +458,18 @@ async function startServer() {
         const grant = grantsById.get(String(item.grantId));
         if (!grant || seenGrantIds.has(grant.id)) continue;
 
-        const tier: EligibilityTier =
+        let tier: EligibilityTier =
           item.eligibilityTier === 'Likely Eligible' ||
           item.eligibilityTier === 'Possibly Eligible'
             ? item.eligibilityTier
             : 'Possibly Eligible';
+
+        // Applicant types are "Others"/unrestricted-with-clarification or missing:
+        // never claim "Likely Eligible" without verified entity eligibility.
+        const needsVerification = needsEntityVerification(grant);
+        if (needsVerification && tier === 'Likely Eligible') {
+          tier = 'Possibly Eligible';
+        }
 
 
 
@@ -482,7 +490,9 @@ async function startServer() {
           competitiveness: 'Medium',
           applicantFit: 'Moderate Fit',
           applicantFitReason: 'Solid broad sector match with general eligibility alignment.',
-          entityWarningReason: null,
+          entityWarningReason: needsVerification
+            ? 'Grants.gov lists applicant types as "Others" or leaves them to the notice text. Confirm in the full notice that your business type can apply.'
+            : null,
           disqualifyingRule: item.disqualifyingRule ? String(item.disqualifyingRule).trim() : null,
           quotedEvidence: groundedQuotes,
           missingInfoQuestions: Array.isArray(item.missingInfoQuestions)
