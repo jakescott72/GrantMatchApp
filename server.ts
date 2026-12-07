@@ -9,6 +9,7 @@ import {
   getCachedGrants,
   getCacheMetadata,
   getSbaStandards,
+  refreshGrantsFromGrantsGov,
 } from './server/grantCache.ts';
 import { validateAndEnrichNaics } from './server/naicsDictionary.ts';
 import {
@@ -127,6 +128,22 @@ async function startServer() {
       sbaStandards,
       grants,
     });
+  });
+
+  // 1b. Refresh newly posted Grants.gov opportunities on demand
+  app.post('/api/grants/refresh', async (_req, res) => {
+    try {
+      const result = await refreshGrantsFromGrantsGov();
+      res.json(result);
+    } catch (err) {
+      console.error('Failed to refresh Grants.gov opportunities:', err);
+      res.status(502).json({
+        error:
+          err instanceof Error
+            ? `Unable to refresh from Grants.gov: ${err.message}`
+            : 'Unable to refresh grants from Grants.gov.',
+      });
+    }
   });
 
   // 2. Re-extract a single grant's structured checklist via Gemini and update cache

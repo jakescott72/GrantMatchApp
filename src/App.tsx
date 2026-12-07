@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Header } from './components/Header';
+import { Header, type RefreshStatusState } from './components/Header';
 import { IntakePanel } from './components/IntakePanel';
 import { PrivacyFooter } from './components/PrivacyFooter';
 import { ProfileCard } from './components/ProfileCard';
@@ -25,10 +25,69 @@ import { analyzeBusinessDescription, EMPTY_PROFILE } from './utils/businessParse
 import { matchGrantsLocally } from './utils/localGrantMatcher';
 import { scrubPii } from './utils/piiScrubber';
 import {
+  DELTA_STORAGE_KEY,
+  ensureGrantShape,
+  isGrantExpired,
   loadDailyDeltaFromStorage,
   mergeAndDedupeGrants,
   syncGrantsGovDeltaIfDue,
 } from './utils/grantsSync';
+
+const REFRESHED_GRANTS_STORAGE_KEY = 'grantmatch_refreshed_grants_v1';
+
+function loadRefreshedGrantsFromStorage(): CachedGrant[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(REFRESHED_GRANTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is CachedGrant => Boolean(item && item.id))
+      .filter((item) => !isGrantExpired(item.close_date))
+      .map(ensureGrantShape);
+  } catch {
+    return [];
+  }
+}
+
+function saveRefreshedGrantsToStorage(grants: CachedGrant[]): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const payload = JSON.stringify(grants);
+    window.localStorage.setItem(REFRESHED_GRANTS_STORAGE_KEY, payload);
+  } catch {
+    try {
+      window.localStorage.removeItem(DELTA_STORAGE_KEY);
+      window.localStorage.setItem(REFRESHED_GRANTS_STORAGE_KEY, JSON.stringify(grants));
+    } catch {
+      // Ignore storage quota or private-mode errors silently
+    }
+  }
+}
+
+function buildCacheMetadata(grants: CachedGrant[], loadedAt?: string): CacheMetadata {
+  const totalPassages = grants.reduce(
+    (sum: number, g: CachedGrant) => sum + (g.passages?.length || 0),
+    0
+  );
+  return {
+    cachedNoticesCount: grants.length,
+    totalPassagesCount: totalPassages,
+    avgPassagesPerNotice: Number(
+      (totalPassages / Math.max(grants.length, 1)).toFixed(1)
+    ),
+    noticesWithDisqualifiers: grants.filter(
+      (g: CachedGrant) => (g.checklist?.disqualifiers?.length || 0) > 0
+    ).length,
+    noticesWithOwnerPreferences: grants.filter(
+      (g: CachedGrant) =>
+        (g.checklist?.owner_status_preferences?.length || 0) > 0
+    ).length,
+    cacheLoadedAt: loadedAt || new Date().toISOString(),
+    reParsedOnSearch: false,
+  };
+}
 
 interface CacheMetadata {
   cachedNoticesCount: number;
@@ -66,8 +125,19 @@ export default function App() {
   const [sbaStandards, setSbaStandards] = useState<SbaStandardsMap>({});
   const [cacheMetadata, setCacheMetadata] = useState<CacheMetadata | null>(null);
   const [isScorecardOpen, setIsScorecardOpen] = useState(false);
+  const [isRefreshingGrants, setIsRefreshingGrants] = useState(false);
+  const [refreshStatus, setRefreshStatus] = useState<RefreshStatusState | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const refreshStatusTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (refreshStatusTimerRef.current !== null) {
+        window.clearTimeout(refreshStatusTimerRef.current);
+      }
+    };
+  }, []);
 
   // Check on-device availability on page load & pre-warm
   useEffect(() => {
@@ -80,29 +150,6 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
 
-    const buildCacheMetadata = (grants: CachedGrant[]): CacheMetadata => {
-      const totalPassages = grants.reduce(
-        (sum: number, g: CachedGrant) => sum + (g.passages?.length || 0),
-        0
-      );
-      return {
-        cachedNoticesCount: grants.length,
-        totalPassagesCount: totalPassages,
-        avgPassagesPerNotice: Number(
-          (totalPassages / Math.max(grants.length, 1)).toFixed(1)
-        ),
-        noticesWithDisqualifiers: grants.filter(
-          (g: CachedGrant) => (g.checklist?.disqualifiers?.length || 0) > 0
-        ).length,
-        noticesWithOwnerPreferences: grants.filter(
-          (g: CachedGrant) =>
-            (g.checklist?.owner_status_preferences?.length || 0) > 0
-        ).length,
-        cacheLoadedAt: new Date().toISOString(),
-        reParsedOnSearch: false,
-      };
-    };
-
     Promise.all([
       fetch('/cached_grants.json').then((res) => res.json()),
       fetch('/assets/aistudio/sba_size_standards_1d23e747.json').then((res) => res.json()),
@@ -110,15 +157,15 @@ export default function App() {
       .then(([grantsData, sbaData]) => {
         if (cancelled) return;
         if (Array.isArray(grantsData)) {
-          const existingIds = new Set<string>(
-            grantsData.map((g: CachedGrant) => String(g.id))
-          );
+          const refreshedBackup = loadRefreshedGrantsFromStorage();
           const storedDelta = loadDailyDeltaFromStorage();
-          for (const dg of storedDelta) {
-            existingIds.add(String(dg.id));
-          }
+          const mergedWithBackup = mergeAndDedupeGrants(grantsData, refreshedBackup);
+          const mergedInitial = mergeAndDedupeGrants(mergedWithBackup, storedDelta);
 
-          const mergedInitial = mergeAndDedupeGrants(grantsData, storedDelta);
+          const existingIds = new Set<string>(
+            mergedInitial.map((g: CachedGrant) => String(g.id))
+          );
+
           setCachedGrants(mergedInitial);
           setCacheMetadata(buildCacheMetadata(mergedInitial));
 
@@ -357,6 +404,86 @@ export default function App() {
     );
   };
 
+  const scheduleStatusClear = () => {
+    if (refreshStatusTimerRef.current !== null) {
+      window.clearTimeout(refreshStatusTimerRef.current);
+    }
+    refreshStatusTimerRef.current = window.setTimeout(() => {
+      setRefreshStatus(null);
+      refreshStatusTimerRef.current = null;
+    }, 5000);
+  };
+
+  const handleRefreshGrants = async () => {
+    if (isRefreshingGrants) return;
+    setIsRefreshingGrants(true);
+    setRefreshStatus(null);
+
+    try {
+      const res = await fetch('/api/grants/refresh', {
+        method: 'POST',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(data.grants)) {
+        throw new Error(data.error || 'Unable to refresh grants.');
+      }
+
+      const nextGrants = (data.grants as CachedGrant[]).map(ensureGrantShape);
+      setCachedGrants(nextGrants);
+      setCacheMetadata(buildCacheMetadata(nextGrants, data.lastUpdated));
+      saveRefreshedGrantsToStorage(nextGrants);
+
+      const addedCount = typeof data.addedCount === 'number' ? data.addedCount : 0;
+      setRefreshStatus({
+        kind: 'success',
+        message:
+          addedCount > 0
+            ? `Added ${addedCount} new grant${addedCount === 1 ? '' : 's'}`
+            : 'Up to date',
+      });
+      scheduleStatusClear();
+
+      // Immediately re-run the current applicant filter/scores if a profile is already active
+      if (
+        (isConfirmed || matchResult !== null) &&
+        profile.entityType &&
+        profile.state &&
+        profile.naicsCode
+      ) {
+        const sanitizedProfile: BusinessProfile = {
+          ...profile,
+          businessSummary:
+            profile.businessSummary || scrubPii(description).sanitizedText.slice(0, 400),
+        };
+        try {
+          const updatedMatch = matchGrantsLocally(
+            nextGrants,
+            sanitizedProfile,
+            sbaStandards
+          );
+          if (updatedMatch.matches && updatedMatch.filterStats) {
+            setMatchResult(updatedMatch);
+            setMatchError(null);
+          }
+        } catch (matchErr) {
+          setMatchError(
+            matchErr instanceof Error
+              ? matchErr.message
+              : 'Failed to re-run grant matching after refresh.'
+          );
+        }
+      }
+    } catch (err) {
+      setRefreshStatus({
+        kind: 'error',
+        message: err instanceof Error ? err.message : 'Refresh failed',
+      });
+      scheduleStatusClear();
+    } finally {
+      setIsRefreshingGrants(false);
+    }
+  };
+
   return (
     <div
       id="top"
@@ -365,6 +492,9 @@ export default function App() {
       <Header
         onNewAnalysis={handleResetSession}
         onOpenScorecard={() => setIsScorecardOpen(true)}
+        onRefreshGrants={handleRefreshGrants}
+        isRefreshingGrants={isRefreshingGrants}
+        refreshStatus={refreshStatus}
         hasSessionData={hasSessionData}
         hasAnalyzed={hasAnalyzed}
         hasShortlist={matchResult !== null}
